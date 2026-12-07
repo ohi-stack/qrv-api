@@ -55,6 +55,33 @@ app.get('/readyz',readiness);app.get('/ready',readiness);
 app.get('/api/v1/status',async(_req,res)=>{if(!pool)return res.status(503).json({ok:false,status:'NOT_READY',service:SERVICE,dataBackend:DATA_BACKEND,timestamp:now()});try{await pool.query('SELECT 1');return res.json({ok:true,status:'OPERATIONAL',service:SERVICE,dataBackend:DATA_BACKEND,version:VERSION,timestamp:now()});}catch{return res.status(503).json({ok:false,status:'NOT_READY',service:SERVICE,dataBackend:DATA_BACKEND,timestamp:now()});}});
 
 app.get('/api/v1/verify/:qrvid',publicRateLimit,requireDatabase,async(req,res)=>{const qrvid=String(req.params.qrvid||'').trim().toUpperCase();if(!/^QRV-[A-Z0-9][A-Z0-9-]{2,127}$/.test(qrvid))return sendError(res,422,'INVALID_QRVID','QRVID format is invalid');try{const row=await findRecord(qrvid);if(!row)return res.status(404).json({ok:false,verified:false,state:'NOT_FOUND',status:'NOT_FOUND',qrvid,canonicalUrl:`${PLATFORM_ORIGIN}/verify/${encodeURIComponent(qrvid)}`,timestamp:now()});const record=publicRecord(row);await audit(pool,qrvid,'VERIFY',{state:record.state,requestId:requestId(req)});return res.json({ok:record.state==='VERIFIED',...record,verifiedAt:now()});}catch(e){console.error('Verify failed:',e.message);return sendError(res,500,'VERIFY_FAILED','Verification request failed');}});
+// Dedicated read-only administrative credential; never accept the registry write key.
+const ADMIN_READ_KEY=process.env.QRV_ADMIN_READ_KEY||'';
+function requireAdminRead(req,res,next){
+  res.set('Cache-Control','no-store');
+  if(ADMIN_READ_KEY.length<32||ADMIN_READ_KEY===WRITE_KEY)return sendError(res,503,'ADMIN_READ_DISABLED','Administrative reporting is not configured');
+  const auth=String(req.headers.authorization||'');
+  const supplied=Buffer.from(auth.startsWith('Bearer ')?auth.slice(7):'');
+  const expected=Buffer.from(ADMIN_READ_KEY);
+  if(supplied.length!==expected.length||!crypto.timingSafeEqual(supplied,expected))return sendError(res,401,'UNAUTHORIZED','Administrative read authorization is required');
+  next();
+}
+app.get('/api/v1/admin/summary',requireAdminRead,requireDatabase,async(_req,res)=>{
+  try{
+    const {rows}=await pool.query({text:`SELECT
+      (SELECT COUNT(*) FROM qr_objects) AS records,
+      (SELECT COUNT(*) FROM qr_certificates) AS certificates,
+      (SELECT COUNT(*) FROM qr_issuers) AS registered_issuers,
+      (SELECT COUNT(*) FROM qr_objects WHERE LOWER(status)='revoked') AS revoked_records,
+      (SELECT COUNT(*) FROM qr_audit_log WHERE event_type='VERIFY' AND created_at>=NOW()-INTERVAL '24 hours') AS verify_events_24h,
+      (SELECT COUNT(*) FROM qr_audit_log WHERE created_at>=NOW()-INTERVAL '24 hours') AS audit_events_24h`,query_timeout:5000});
+    const row=rows[0];
+    const metrics=Object.fromEntries(Object.entries(row).map(([key,value])=>[key,Number(value)]));
+    if(Object.values(metrics).some(v=>!Number.isSafeInteger(v)||v<0))throw new Error('Invalid aggregate');
+    return res.json({ok:true,metrics,timestamp:now()});
+  }catch{return sendError(res,503,'ADMIN_SUMMARY_UNAVAILABLE','Administrative registry metrics unavailable');}
+});
+
 app.get('/api/v1/records/:qrvid',publicRateLimit,requireDatabase,async(req,res)=>{const qrvid=String(req.params.qrvid||'').trim().toUpperCase();try{const row=await findRecord(qrvid);if(!row)return res.status(404).json({ok:false,state:'NOT_FOUND',qrvid,timestamp:now()});return res.json({ok:true,record:publicRecord(row),timestamp:now()});}catch{return sendError(res,500,'LOOKUP_FAILED','Registry lookup failed');}});
 app.post('/api/v1/records',requireDatabase,requireWriteAuth,async(req,res)=>{const recordType=String(req.body?.recordType||req.body?.type||'').trim().toLowerCase(),issuer=String(req.body?.issuer||'').trim(),owner=String(req.body?.owner||req.body?.recipient||'').trim()||null,title=String(req.body?.title||req.body?.certificateTitle||'').trim()||null,issueDate=req.body?.issueDate||new Date().toISOString().slice(0,10),expirationDate=req.body?.expirationDate||null,metadata=req.body?.metadata&&typeof req.body.metadata==='object'?req.body.metadata:{};if(!recordType||!issuer)return sendError(res,422,'INVALID_REQUEST','recordType and issuer are required');if(recordType==='certificate'&&(!owner||!title))return sendError(res,422,'INVALID_CERTIFICATE','recipient/owner and title are required for certificate records');const qrvid=generateQrvid(recordType),hash=hashPayload({qrvid,recordType,issuer,owner,title,issueDate,expirationDate,metadata}),client=await pool.connect();try{await client.query('BEGIN');await client.query(`INSERT INTO qr_objects(qrvid,record_type,issuer,owner,hash,status) VALUES($1,$2,$3,$4,$5,'verified')`,[qrvid,recordType,issuer,owner,hash]);await client.query(`INSERT INTO qr_hash_registry(qrvid,hash,algorithm) VALUES($1,$2,'sha256')`,[qrvid,hash]);if(recordType==='certificate')await client.query(`INSERT INTO qr_certificates(qrvid,recipient_name,certificate_title,issuer_name,issue_date,expiration_date,status,metadata) VALUES($1,$2,$3,$4,$5,$6,'verified',$7)`,[qrvid,owner,title,issuer,issueDate,expirationDate,metadata]);await audit(client,qrvid,'CREATE',{issuer,recordType,owner,requestId:requestId(req)});await client.query('COMMIT');const row=await findRecord(qrvid);return res.status(201).json({ok:true,state:'VERIFIED',qrvid,record:publicRecord(row),verifyUrl:`${PLATFORM_ORIGIN}/verify/${encodeURIComponent(qrvid)}`});}catch(e){await client.query('ROLLBACK').catch(()=>{});console.error('Create failed:',e.message);return sendError(res,500,'CREATE_FAILED','Registry record creation failed');}finally{client.release();}});
 app.post('/api/v1/records/:qrvid/revoke',requireDatabase,requireWriteAuth,async(req,res)=>{const qrvid=String(req.params.qrvid||'').trim().toUpperCase(),reason=String(req.body?.reason||'').trim()||null,client=await pool.connect();try{await client.query('BEGIN');const r=await client.query(`UPDATE qr_objects SET status='revoked',updated_at=NOW(),revoked_at=NOW(),revocation_reason=$2 WHERE qrvid=$1 RETURNING *`,[qrvid,reason]);if(!r.rows.length){await client.query('ROLLBACK');return res.status(404).json({ok:false,state:'NOT_FOUND',qrvid,timestamp:now()});}await client.query(`UPDATE qr_certificates SET status='revoked',updated_at=NOW() WHERE qrvid=$1`,[qrvid]);await audit(client,qrvid,'REVOKE',{reason,requestId:requestId(req)});await client.query('COMMIT');const row=await findRecord(qrvid);return res.json({ok:true,state:'REVOKED',qrvid,record:publicRecord(row),timestamp:now()});}catch(e){await client.query('ROLLBACK').catch(()=>{});return sendError(res,500,'REVOKE_FAILED','Registry revocation failed');}finally{client.release();}});
