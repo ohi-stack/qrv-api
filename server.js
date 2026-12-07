@@ -5,6 +5,7 @@ import dotenv from 'dotenv';
 import pg from 'pg';
 import crypto from 'crypto';
 import {loadBillingCatalog} from './src/billing-catalog.js';
+import {verifyStripeEvent,paidCheckout,currentPaymentStatus,consumeEntitlement} from './src/payment-entitlements.js';
 
 dotenv.config();
 const { Pool } = pg;
@@ -13,6 +14,7 @@ const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(helmet());
+app.use('/api/v1/billing/webhook',express.raw({type:'application/json',limit:'1mb'}));
 app.use(express.json({ limit: '1mb' }));
 
 const PORT = Number(process.env.PORT || 3000);
@@ -53,6 +55,84 @@ app.get('/health',(_req,res)=>res.json({ok:true,status:'ok',service:SERVICE,vers
 app.get('/version',(_req,res)=>res.json({ok:true,service:SERVICE,version:VERSION,startedAt:STARTED_AT,architecture:'two-node-consolidated',dataBackend:DATA_BACKEND,ed25519:'not-enabled'}));
 async function readiness(_req,res){if(!pool)return res.status(503).json({ok:false,ready:false,service:SERVICE,dataBackend:DATA_BACKEND,database:'not_configured',timestamp:now()});try{await pool.query('SELECT 1 FROM qr_objects LIMIT 1');return res.json({ok:true,ready:true,service:SERVICE,dataBackend:DATA_BACKEND,database:'connected',timestamp:now()});}catch(e){return res.status(503).json({ok:false,ready:false,service:SERVICE,dataBackend:DATA_BACKEND,database:'error',timestamp:now()});}}
 app.get('/readyz',readiness);app.get('/ready',readiness);
+const BILLING_ENFORCED=process.env.QRV_ENTITLEMENTS_REQUIRED==='true';
+const BILLING_ISSUER_ID=process.env.QRV_PLATFORM_ISSUER_ID||'';
+const BILLING_ISSUER_NAME=process.env.QRV_PLATFORM_ISSUER_NAME||'';
+const BILLING_OPERATOR_KEY=process.env.QRV_BILLING_OPERATOR_KEY||'';
+const BILLING_READ_KEY=process.env.QRV_ADMIN_READ_KEY||'';
+function billingKey(expected,other){
+  return (req,res,next)=>{
+    res.set('Cache-Control','no-store');
+    if(expected.length<32||expected===WRITE_KEY||expected===other)return sendError(res,503,'BILLING_AUTH_DISABLED','Billing authorization unavailable');
+    const token=Buffer.from(String(req.get('authorization')||'').replace(/^Bearer /,''));
+    const key=Buffer.from(expected);
+    if(!String(req.get('authorization')||'').startsWith('Bearer ')||token.length!==key.length||!crypto.timingSafeEqual(token,key))return sendError(res,401,'UNAUTHORIZED','Billing authorization required');
+    next();
+  };
+}
+const billingOperator=billingKey(BILLING_OPERATOR_KEY,BILLING_READ_KEY);
+const billingRead=billingKey(BILLING_READ_KEY,BILLING_OPERATOR_KEY);
+app.post('/api/v1/billing/webhook',async(req,res)=>{
+  res.set('Cache-Control','no-store');
+  const secret=process.env.QRV_STRIPE_WEBHOOK_SECRET||'';
+  if(process.env.QRV_BILLING_ENABLED!=='true'||!pool||!secret.startsWith('whsec_'))return sendError(res,503,'WEBHOOK_DISABLED','Payment ingestion unavailable');
+  let event;try{event=verifyStripeEvent(req.body,req.get('stripe-signature'),secret);}catch{return sendError(res,400,'INVALID_WEBHOOK','Invalid payment event');}
+  const checkout=paidCheckout(event);
+  let client;
+  try{
+    client=await pool.connect();await client.query('BEGIN');
+    const inserted=await client.query('INSERT INTO qr_billing_events(event_id,event_type,provider_created) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING event_id',[event.id,event.type,event.created]);
+    if(inserted.rowCount&&checkout)await client.query(`INSERT INTO qr_billing_checkouts(session_id,customer_id,payment_link_id,plan,mode,subscription_id,payment_intent_id,amount_cents) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,[checkout.sessionId,checkout.customer,checkout.link,checkout.plan,checkout.mode,checkout.subscription,checkout.paymentIntent,checkout.amount]);
+    await client.query('COMMIT');return res.json({ok:true,duplicate:!inserted.rowCount});
+  }catch{if(client)await client.query('ROLLBACK').catch(()=>{});return sendError(res,503,'WEBHOOK_PERSIST_FAILED','Payment event not persisted');}finally{client?.release();}
+});
+app.get('/api/v1/billing/operator/onboarding',billingOperator,requireDatabase,async(_req,res)=>{
+  try{const r=await pool.query(`SELECT c.session_id,c.plan,c.mode,c.amount_cents,c.received_at,e.issuer_id,e.state,e.record_limit,e.used,e.expires_at FROM qr_billing_checkouts c LEFT JOIN qr_billing_entitlements e USING(session_id) ORDER BY c.received_at DESC LIMIT 100`);return res.json({ok:true,onboarding:r.rows});}catch{return sendError(res,503,'BILLING_UNAVAILABLE','Onboarding unavailable');}
+});
+app.post('/api/v1/billing/operator/approve',billingOperator,requireDatabase,async(req,res)=>{
+  const {issuerId,sessionId,recordLimit,expiresAt}=req.body||{};
+  const expiry=Date.parse(expiresAt);
+  if(!issuerId||issuerId!==BILLING_ISSUER_ID||!BILLING_ISSUER_NAME||typeof sessionId!=='string'||!/^cs_live_[A-Za-z0-9_]+$/.test(sessionId)||!Number.isInteger(recordLimit)||recordLimit<1||recordLimit>1000000||!Number.isFinite(expiry)||expiry<=Date.now()||expiry>Date.now()+31*86400000)return sendError(res,422,'INVALID_APPROVAL','Configured issuer, paid session, explicit limit and expiry within 31 days required');
+  let client;
+  try{
+    const checkout=(await pool.query('SELECT * FROM qr_billing_checkouts WHERE session_id=$1',[sessionId])).rows[0];
+    if(!checkout||!await currentPaymentStatus(checkout))return sendError(res,403,'PAYMENT_NOT_CURRENT','Payment eligibility not established');
+    client=await pool.connect();await client.query('BEGIN');
+    const r=await client.query(`INSERT INTO qr_billing_entitlements(issuer_id,session_id,state,record_limit,expires_at) SELECT issuer_id,$2,'approved',$3,$4 FROM qr_issuers WHERE issuer_id=$1 AND issuer_name=$5 AND status='active' ON CONFLICT DO NOTHING RETURNING issuer_id`,[issuerId,sessionId,recordLimit,new Date(expiry),BILLING_ISSUER_NAME]);
+    if(!r.rowCount){await client.query('ROLLBACK');return sendError(res,409,'APPROVAL_CONFLICT','Issuer missing, already entitled, or payment already assigned');}
+    await client.query('INSERT INTO qr_billing_operator_log(issuer_id,action,request_id) VALUES($1,$2,$3)',[issuerId,'APPROVE',requestId(req)]);
+    await client.query('COMMIT');return res.status(201).json({ok:true,issuerId,state:'approved'});
+  }catch{if(client)await client.query('ROLLBACK').catch(()=>{});return sendError(res,503,'APPROVAL_UNAVAILABLE','Approval unavailable');}finally{client?.release();}
+});
+app.post('/api/v1/billing/operator/suspend',billingOperator,requireDatabase,async(req,res)=>{
+  let client;try{
+    client=await pool.connect();await client.query('BEGIN');
+    const r=await client.query("UPDATE qr_billing_entitlements SET state='suspended' WHERE issuer_id=$1 RETURNING issuer_id",[String(req.body?.issuerId||'')]);
+    if(!r.rowCount){await client.query('ROLLBACK');return sendError(res,404,'NOT_FOUND','Entitlement not found');}
+    await client.query('INSERT INTO qr_billing_operator_log(issuer_id,action,request_id) VALUES($1,$2,$3)',[r.rows[0].issuer_id,'SUSPEND',requestId(req)]);
+    await client.query('COMMIT');return res.json({ok:true,state:'suspended'});
+  }catch{if(client)await client.query('ROLLBACK').catch(()=>{});return sendError(res,503,'SUSPEND_UNAVAILABLE','Suspension unavailable');}finally{client?.release();}
+});
+async function issuerEntitlement(req,db=pool){
+  if(!BILLING_ISSUER_ID||!BILLING_ISSUER_NAME||req.get('x-issuer-id')!==BILLING_ISSUER_ID)return null;
+  const r=await db.query(`SELECT e.*,c.mode,c.customer_id,c.subscription_id,c.payment_intent_id,c.amount_cents,c.plan FROM qr_billing_entitlements e JOIN qr_billing_checkouts c USING(session_id) JOIN qr_issuers i ON i.issuer_id=e.issuer_id WHERE e.issuer_id=$1 AND i.issuer_name=$2 AND i.status='active'`,[BILLING_ISSUER_ID,BILLING_ISSUER_NAME]);
+  return r.rows[0]||null;
+}
+app.get('/api/v1/billing/entitlement',requireWriteAuth,requireDatabase,async(req,res)=>{
+  res.set('Cache-Control','no-store');
+  try{
+    const row=await issuerEntitlement(req);
+    if(!row)return sendError(res,404,'NOT_FOUND','Approved entitlement not found');
+    const eligible=row.state==='approved'&&new Date(row.expires_at)>new Date()&&row.used<row.record_limit&&await currentPaymentStatus(row);
+    return res.json({ok:true,enforcementEnabled:BILLING_ENFORCED,eligible,plan:row.plan,state:row.state,recordLimit:row.record_limit,used:row.used,expiresAt:row.expires_at});
+  }catch{return sendError(res,503,'BILLING_UNAVAILABLE','Entitlement unavailable');}
+});
+app.get('/api/v1/billing/operator/summary',billingRead,requireDatabase,async(_req,res)=>{
+  try{
+    const r=await pool.query(`SELECT (SELECT COUNT(*) FROM qr_billing_checkouts)::text AS paid_checkouts,(SELECT COALESCE(SUM(amount_cents),0) FROM qr_billing_checkouts)::text AS checkout_gross_cents,(SELECT COUNT(*) FROM qr_billing_checkouts c WHERE NOT EXISTS(SELECT 1 FROM qr_billing_entitlements e WHERE e.session_id=c.session_id))::text AS pending_onboarding,(SELECT COUNT(*) FROM qr_billing_entitlements WHERE state='approved' AND expires_at>NOW())::text AS locally_approved,(SELECT COUNT(*) FROM qr_billing_entitlements WHERE state='suspended')::text AS suspended`);
+    return res.json({ok:true,metrics:r.rows[0],note:'Initial paid checkout totals only; not net revenue, renewal revenue, or live subscription status'});
+  }catch{return sendError(res,503,'BILLING_UNAVAILABLE','Billing summary unavailable');}
+});
 app.get('/api/v1/billing/catalog',publicRateLimit,async(_req,res)=>{
   res.set('Cache-Control','no-store');
   const catalog=await loadBillingCatalog();
@@ -62,7 +142,7 @@ app.get('/api/v1/status',async(_req,res)=>{if(!pool)return res.status(503).json(
 
 app.get('/api/v1/verify/:qrvid',publicRateLimit,requireDatabase,async(req,res)=>{const qrvid=String(req.params.qrvid||'').trim().toUpperCase();if(!/^QRV-[A-Z0-9][A-Z0-9-]{2,127}$/.test(qrvid))return sendError(res,422,'INVALID_QRVID','QRVID format is invalid');try{const row=await findRecord(qrvid);if(!row)return res.status(404).json({ok:false,verified:false,state:'NOT_FOUND',status:'NOT_FOUND',qrvid,canonicalUrl:`${PLATFORM_ORIGIN}/verify/${encodeURIComponent(qrvid)}`,timestamp:now()});const record=publicRecord(row);await audit(pool,qrvid,'VERIFY',{state:record.state,requestId:requestId(req)});return res.json({ok:record.state==='VERIFIED',...record,verifiedAt:now()});}catch(e){console.error('Verify failed:',e.message);return sendError(res,500,'VERIFY_FAILED','Verification request failed');}});
 app.get('/api/v1/records/:qrvid',publicRateLimit,requireDatabase,async(req,res)=>{const qrvid=String(req.params.qrvid||'').trim().toUpperCase();try{const row=await findRecord(qrvid);if(!row)return res.status(404).json({ok:false,state:'NOT_FOUND',qrvid,timestamp:now()});return res.json({ok:true,record:publicRecord(row),timestamp:now()});}catch{return sendError(res,500,'LOOKUP_FAILED','Registry lookup failed');}});
-app.post('/api/v1/records',requireDatabase,requireWriteAuth,async(req,res)=>{const recordType=String(req.body?.recordType||req.body?.type||'').trim().toLowerCase(),issuer=String(req.body?.issuer||'').trim(),owner=String(req.body?.owner||req.body?.recipient||'').trim()||null,title=String(req.body?.title||req.body?.certificateTitle||'').trim()||null,issueDate=req.body?.issueDate||new Date().toISOString().slice(0,10),expirationDate=req.body?.expirationDate||null,metadata=req.body?.metadata&&typeof req.body.metadata==='object'?req.body.metadata:{};if(!recordType||!issuer)return sendError(res,422,'INVALID_REQUEST','recordType and issuer are required');if(recordType==='certificate'&&(!owner||!title))return sendError(res,422,'INVALID_CERTIFICATE','recipient/owner and title are required for certificate records');const qrvid=generateQrvid(recordType),hash=hashPayload({qrvid,recordType,issuer,owner,title,issueDate,expirationDate,metadata}),client=await pool.connect();try{await client.query('BEGIN');await client.query(`INSERT INTO qr_objects(qrvid,record_type,issuer,owner,hash,status) VALUES($1,$2,$3,$4,$5,'verified')`,[qrvid,recordType,issuer,owner,hash]);await client.query(`INSERT INTO qr_hash_registry(qrvid,hash,algorithm) VALUES($1,$2,'sha256')`,[qrvid,hash]);if(recordType==='certificate')await client.query(`INSERT INTO qr_certificates(qrvid,recipient_name,certificate_title,issuer_name,issue_date,expiration_date,status,metadata) VALUES($1,$2,$3,$4,$5,$6,'verified',$7)`,[qrvid,owner,title,issuer,issueDate,expirationDate,metadata]);await audit(client,qrvid,'CREATE',{issuer,recordType,owner,requestId:requestId(req)});await client.query('COMMIT');const row=await findRecord(qrvid);return res.status(201).json({ok:true,state:'VERIFIED',qrvid,record:publicRecord(row),verifyUrl:`${PLATFORM_ORIGIN}/verify/${encodeURIComponent(qrvid)}`});}catch(e){await client.query('ROLLBACK').catch(()=>{});console.error('Create failed:',e.message);return sendError(res,500,'CREATE_FAILED','Registry record creation failed');}finally{client.release();}});
+app.post('/api/v1/records',requireDatabase,requireWriteAuth,async(req,res)=>{const recordType=String(req.body?.recordType||req.body?.type||'').trim().toLowerCase(),issuer=String(req.body?.issuer||'').trim(),owner=String(req.body?.owner||req.body?.recipient||'').trim()||null,title=String(req.body?.title||req.body?.certificateTitle||'').trim()||null,issueDate=req.body?.issueDate||new Date().toISOString().slice(0,10),expirationDate=req.body?.expirationDate||null,metadata=req.body?.metadata&&typeof req.body.metadata==='object'?req.body.metadata:{};if(!recordType||!issuer)return sendError(res,422,'INVALID_REQUEST','recordType and issuer are required');if(recordType==='certificate'&&(!owner||!title))return sendError(res,422,'INVALID_CERTIFICATE','recipient/owner and title are required for certificate records');const qrvid=generateQrvid(recordType),hash=hashPayload({qrvid,recordType,issuer,owner,title,issueDate,expirationDate,metadata}),client=await pool.connect();try{await client.query('BEGIN');if(BILLING_ENFORCED){if(issuer!==BILLING_ISSUER_NAME){await client.query('ROLLBACK');return sendError(res,403,'ISSUER_SCOPE_DENIED','Issuer not authorized');}const entitlement=await issuerEntitlement(req,client);if(!entitlement||entitlement.state!=='approved'||new Date(entitlement.expires_at)<=new Date()||entitlement.used>=entitlement.record_limit||!await currentPaymentStatus(entitlement)||!await consumeEntitlement(client,BILLING_ISSUER_ID,BILLING_ISSUER_NAME)){await client.query('ROLLBACK');return sendError(res,403,'ENTITLEMENT_REQUIRED','Current approved entitlement with remaining capacity required');}}await client.query(`INSERT INTO qr_objects(qrvid,record_type,issuer,owner,hash,status) VALUES($1,$2,$3,$4,$5,'verified')`,[qrvid,recordType,issuer,owner,hash]);await client.query(`INSERT INTO qr_hash_registry(qrvid,hash,algorithm) VALUES($1,$2,'sha256')`,[qrvid,hash]);if(recordType==='certificate')await client.query(`INSERT INTO qr_certificates(qrvid,recipient_name,certificate_title,issuer_name,issue_date,expiration_date,status,metadata) VALUES($1,$2,$3,$4,$5,$6,'verified',$7)`,[qrvid,owner,title,issuer,issueDate,expirationDate,metadata]);await audit(client,qrvid,'CREATE',{issuer,recordType,owner,requestId:requestId(req)});await client.query('COMMIT');const row=await findRecord(qrvid);return res.status(201).json({ok:true,state:'VERIFIED',qrvid,record:publicRecord(row),verifyUrl:`${PLATFORM_ORIGIN}/verify/${encodeURIComponent(qrvid)}`});}catch(e){await client.query('ROLLBACK').catch(()=>{});console.error('Create failed:',e.message);return sendError(res,500,'CREATE_FAILED','Registry record creation failed');}finally{client.release();}});
 app.post('/api/v1/records/:qrvid/revoke',requireDatabase,requireWriteAuth,async(req,res)=>{const qrvid=String(req.params.qrvid||'').trim().toUpperCase(),reason=String(req.body?.reason||'').trim()||null,client=await pool.connect();try{await client.query('BEGIN');const r=await client.query(`UPDATE qr_objects SET status='revoked',updated_at=NOW(),revoked_at=NOW(),revocation_reason=$2 WHERE qrvid=$1 RETURNING *`,[qrvid,reason]);if(!r.rows.length){await client.query('ROLLBACK');return res.status(404).json({ok:false,state:'NOT_FOUND',qrvid,timestamp:now()});}await client.query(`UPDATE qr_certificates SET status='revoked',updated_at=NOW() WHERE qrvid=$1`,[qrvid]);await audit(client,qrvid,'REVOKE',{reason,requestId:requestId(req)});await client.query('COMMIT');const row=await findRecord(qrvid);return res.json({ok:true,state:'REVOKED',qrvid,record:publicRecord(row),timestamp:now()});}catch(e){await client.query('ROLLBACK').catch(()=>{});return sendError(res,500,'REVOKE_FAILED','Registry revocation failed');}finally{client.release();}});
 app.get('/api/v1/records',requireDatabase,requireWriteAuth,async(req,res)=>{const limit=Math.min(Math.max(Number(req.query.limit||50),1),250);try{const r=await pool.query(`SELECT o.*,c.recipient_name,c.certificate_title,c.issue_date,c.expiration_date FROM qr_objects o LEFT JOIN qr_certificates c ON c.qrvid=o.qrvid ORDER BY o.created_at DESC LIMIT $1`,[limit]);return res.json({ok:true,records:r.rows.map(publicRecord),count:r.rows.length,timestamp:now()});}catch{return sendError(res,500,'LIST_FAILED','Unable to list registry records');}});
 app.get('/api/v1/audit/:qrvid',requireDatabase,requireWriteAuth,async(req,res)=>{const qrvid=String(req.params.qrvid||'').trim().toUpperCase();try{const r=await pool.query('SELECT event_type,metadata,created_at FROM qr_audit_log WHERE qrvid=$1 ORDER BY created_at DESC LIMIT 250',[qrvid]);return res.json({ok:true,qrvid,events:r.rows,timestamp:now()});}catch{return sendError(res,500,'AUDIT_FAILED','Unable to load audit history');}});
