@@ -11,9 +11,16 @@
     "build": "echo Build complete",
     "migrate": "node scripts/migrate.js",
     "acceptance:live": "node scripts/acceptance-live.mjs",
-    "validate:prod": "npm run check && npm run build"
+    "validate:prod": "npm run check && npm run build && npm run test:admin",
+    "test:admin": "node scripts/test-admin-auth.mjs"
   },
-  "keywords": ["qrv", "verification", "api", "registry", "qr"],
+  "keywords": [
+    "qrv",
+    "verification",
+    "api",
+    "registry",
+    "qr"
+  ],
   "license": "MIT",
   "dependencies": {
     "cors": "^2.8.5",
