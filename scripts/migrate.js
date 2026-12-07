@@ -112,6 +112,20 @@ CREATE TABLE IF NOT EXISTS qr_billing_operator_log (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE qr_billing_entitlements ADD COLUMN IF NOT EXISTS period_start BIGINT;
+ALTER TABLE qr_billing_entitlements ADD COLUMN IF NOT EXISTS period_end BIGINT;
+ALTER TABLE qr_billing_entitlements ADD COLUMN IF NOT EXISTS period_invoice_id TEXT;
+CREATE TABLE IF NOT EXISTS qr_billing_periods (
+  invoice_id TEXT PRIMARY KEY,
+  issuer_id VARCHAR(120) NOT NULL REFERENCES qr_billing_entitlements(issuer_id),
+  period_start BIGINT NOT NULL,
+  period_end BIGINT NOT NULL CHECK(period_end>period_start),
+  paid_cents BIGINT NOT NULL CHECK(paid_cents>0),
+  action TEXT NOT NULL CHECK(action IN ('baseline','renew')),
+  recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(issuer_id,period_start)
+);
+
 CREATE INDEX IF NOT EXISTS idx_qr_objects_qrvid ON qr_objects(qrvid);
 CREATE INDEX IF NOT EXISTS idx_qr_objects_status ON qr_objects(status);
 CREATE INDEX IF NOT EXISTS idx_qr_objects_hash ON qr_objects(hash);
