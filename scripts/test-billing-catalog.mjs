@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {loadBillingCatalog} from '../src/billing-catalog.js';
+const env={QRV_BILLING_ENABLED:'true',QRV_STRIPE_READ_KEY:'rk_live_mock_not_a_secret',QRV_STRIPE_LINK_PILOT:'plink_abc'};
+let calls=0;
+const provider=async(url)=>{calls++;return {ok:true,json:async()=>url.includes('/line_items?')?{has_more:false,data:[{quantity:1,price:{active:true,livemode:true,currency:'usd',unit_amount:150000}},{quantity:1,price:{active:true,livemode:true,currency:'usd',unit_amount:29900,recurring:{interval:'month',interval_count:1}}}]}:{id:'plink_abc',active:true,livemode:true,url:'https://buy.stripe.com/example'}}};
+assert.deepEqual(await loadBillingCatalog({},provider),{ok:false,offers:[]});
+assert.equal(calls,0);
+const result=await loadBillingCatalog(env,provider);
+assert.equal(result.ok,true);
+assert.deepEqual(result.offers[0].charges,[{amountCents:150000,interval:null,intervalCount:null},{amountCents:29900,interval:'month',intervalCount:1}]);
+assert.equal(JSON.stringify(result).includes(env.QRV_STRIPE_READ_KEY),false);
+assert.deepEqual(await loadBillingCatalog({...env,QRV_STRIPE_READ_KEY:'rk_test_mock'},provider),{ok:false,offers:[]});
+assert.deepEqual(await loadBillingCatalog(env,async()=>({ok:false})),{ok:false,offers:[]});
+const fake=async(url)=>url.includes('/line_items?')?provider(url):{ok:true,json:async()=>({id:'plink_abc',active:true,livemode:true,url:'https://example.org/pay'})};
+assert.deepEqual(await loadBillingCatalog(env,fake),{ok:false,offers:[]});
+console.log('Billing catalog checks passed (mock provider only)');
