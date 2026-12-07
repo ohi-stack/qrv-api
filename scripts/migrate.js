@@ -77,6 +77,41 @@ CREATE TABLE IF NOT EXISTS qr_certificates (
 );
 ALTER TABLE qr_certificates ADD COLUMN IF NOT EXISTS metadata JSONB NOT NULL DEFAULT '{}'::jsonb;
 
+
+CREATE TABLE IF NOT EXISTS qr_billing_events (
+  event_id TEXT PRIMARY KEY,
+  event_type TEXT NOT NULL,
+  provider_created BIGINT NOT NULL,
+  received_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS qr_billing_checkouts (
+  session_id TEXT PRIMARY KEY,
+  customer_id TEXT NOT NULL,
+  payment_link_id TEXT NOT NULL,
+  plan TEXT NOT NULL,
+  mode TEXT NOT NULL CHECK (mode IN ('payment','subscription')),
+  subscription_id TEXT,
+  payment_intent_id TEXT,
+  amount_cents BIGINT NOT NULL CHECK (amount_cents>0),
+  received_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS qr_billing_entitlements (
+  issuer_id VARCHAR(120) PRIMARY KEY REFERENCES qr_issuers(issuer_id),
+  session_id TEXT UNIQUE NOT NULL REFERENCES qr_billing_checkouts(session_id),
+  state TEXT NOT NULL CHECK (state IN ('approved','suspended')),
+  record_limit INTEGER NOT NULL CHECK (record_limit>0),
+  used INTEGER NOT NULL DEFAULT 0 CHECK (used>=0 AND used<=record_limit),
+  expires_at TIMESTAMPTZ NOT NULL,
+  approved_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS qr_billing_operator_log (
+  id BIGSERIAL PRIMARY KEY,
+  issuer_id VARCHAR(120) NOT NULL,
+  action TEXT NOT NULL,
+  request_id TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE INDEX IF NOT EXISTS idx_qr_objects_qrvid ON qr_objects(qrvid);
 CREATE INDEX IF NOT EXISTS idx_qr_objects_status ON qr_objects(status);
 CREATE INDEX IF NOT EXISTS idx_qr_objects_hash ON qr_objects(hash);
