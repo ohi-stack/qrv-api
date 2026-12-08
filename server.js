@@ -135,8 +135,12 @@ app.post('/api/v1/billing/portal/session',requirePortalAuth,requireDatabase,asyn
   res.set('Cache-Control','no-store').set('Referrer-Policy','no-referrer');
   if(!req.body||Array.isArray(req.body)||Object.keys(req.body).length!==0)return sendError(res,422,'INVALID_REQUEST','Customer portal does not accept customer or return URL parameters');
   try{
-    const row=await issuerEntitlement(req);
     const settings=portalSettings();
+    if(!BILLING_ISSUER_ID||!BILLING_ISSUER_NAME||req.get('x-issuer-id')!==BILLING_ISSUER_ID)return sendError(res,403,'PORTAL_SCOPE_DENIED','Customer billing access not established');
+    // Billing access is separate from issuance eligibility: suspended or expired
+    // issuers must still be able to manage invoices and cancel their subscription.
+    const result=await pool.query(`SELECT e.issuer_id,e.state,c.customer_id FROM qr_billing_entitlements e JOIN qr_billing_checkouts c USING(session_id) JOIN qr_issuers i ON i.issuer_id=e.issuer_id WHERE e.issuer_id=$1 AND i.issuer_name=$2`,[BILLING_ISSUER_ID,BILLING_ISSUER_NAME]);
+    const row=result.rows[0];
     if(!row||row.customer_id!==settings?.customer)return sendError(res,403,'PORTAL_SCOPE_DENIED','Customer billing access not established');
     const url=await createCustomerPortal(row,settings);
     await pool.query('INSERT INTO qr_billing_operator_log(issuer_id,action,request_id) VALUES($1,$2,$3)',[row.issuer_id,'PORTAL_SESSION',requestId(req)]);
