@@ -5,6 +5,7 @@ import dotenv from 'dotenv';
 import pg from 'pg';
 import crypto from 'crypto';
 import {loadBillingCatalog} from './src/billing-catalog.js';
+import {portalSettings,createCustomerPortal} from './src/customer-billing-portal.js';
 import {verifyStripeEvent,paidCheckout,currentPaymentStatus,consumeEntitlement} from './src/payment-entitlements.js';
 import {subscriptionSnapshot,renewalDecision,reconcileSubscription} from './src/subscription-lifecycle.js';
 
@@ -120,6 +121,28 @@ async function issuerEntitlement(req,db=pool,lock=false){
   const r=await db.query(`SELECT e.*,c.mode,c.customer_id,c.subscription_id,c.payment_intent_id,c.amount_cents,c.plan FROM qr_billing_entitlements e JOIN qr_billing_checkouts c USING(session_id) JOIN qr_issuers i ON i.issuer_id=e.issuer_id WHERE e.issuer_id=$1 AND i.issuer_name=$2 AND i.status='active'${lock?' FOR UPDATE OF e':''}`,[BILLING_ISSUER_ID,BILLING_ISSUER_NAME]);
   return r.rows[0]||null;
 }
+const PORTAL_API_KEY=process.env.QRV_CUSTOMER_PORTAL_API_KEY||'';
+function requirePortalAuth(req,res,next){
+  res.set('Cache-Control','no-store');
+  if(PORTAL_API_KEY.length<32||[WRITE_KEY,BILLING_OPERATOR_KEY,BILLING_READ_KEY].includes(PORTAL_API_KEY)||!portalSettings())return sendError(res,503,'PORTAL_DISABLED','Customer billing portal unavailable');
+  const authorization=String(req.get('authorization')||'');
+  const token=Buffer.from(authorization.startsWith('Bearer ')?authorization.slice(7):'');
+  const expected=Buffer.from(PORTAL_API_KEY);
+  if(token.length!==expected.length||!crypto.timingSafeEqual(token,expected))return sendError(res,401,'UNAUTHORIZED','Customer portal authorization required');
+  next();
+}
+app.post('/api/v1/billing/portal/session',requirePortalAuth,requireDatabase,async(req,res)=>{
+  res.set('Cache-Control','no-store').set('Referrer-Policy','no-referrer');
+  if(!req.body||Array.isArray(req.body)||Object.keys(req.body).length!==0)return sendError(res,422,'INVALID_REQUEST','Customer portal does not accept customer or return URL parameters');
+  try{
+    const row=await issuerEntitlement(req);
+    const settings=portalSettings();
+    if(!row||row.customer_id!==settings?.customer)return sendError(res,403,'PORTAL_SCOPE_DENIED','Customer billing access not established');
+    const url=await createCustomerPortal(row,settings);
+    await pool.query('INSERT INTO qr_billing_operator_log(issuer_id,action,request_id) VALUES($1,$2,$3)',[row.issuer_id,'PORTAL_SESSION',requestId(req)]);
+    return res.json({ok:true,url});
+  }catch{return sendError(res,503,'PORTAL_UNAVAILABLE','Customer billing portal unavailable');}
+});
 app.get('/api/v1/billing/entitlement',requireWriteAuth,requireDatabase,async(req,res)=>{
   res.set('Cache-Control','no-store');
   try{
