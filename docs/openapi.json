@@ -1,0 +1,1168 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "QR-V Canonical API — integration contract",
+    "version": "2.1.1",
+    "description": "Source-derived contract for the current single-issuer pilot; not production certification. Registry mutation credentials are shared operator credentials, not tenant-scoped developer keys. No automatic grants, digital signature validation, public developer webhook subscriptions, or SDK package publication are asserted."
+  },
+  "servers": [
+    {
+      "url": "https://api.qrv.network"
+    }
+  ],
+  "paths": {
+    "/healthz": {
+      "get": {
+        "operationId": "health",
+        "summary": "Process health",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Process running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "service": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/readyz": {
+      "get": {
+        "operationId": "readiness",
+        "summary": "Registry readiness",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Registry query succeeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "ready": {
+                      "type": "boolean"
+                    },
+                    "service": {
+                      "type": "string"
+                    },
+                    "database": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Registry not ready",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "ready": {
+                      "type": "boolean"
+                    },
+                    "service": {
+                      "type": "string"
+                    },
+                    "database": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/version": {
+      "get": {
+        "operationId": "version",
+        "summary": "Service version",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Version and signature implementation status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "version": {
+                      "type": "string"
+                    },
+                    "service": {
+                      "type": "string"
+                    },
+                    "ed25519": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/status": {
+      "get": {
+        "operationId": "status",
+        "summary": "Database status",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Operational",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "service": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not ready",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "service": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/verify/{qrvid}": {
+      "get": {
+        "operationId": "verifyRecord",
+        "summary": "Resolve current record lifecycle state",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Registry result; revoked and expired records may also return 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Record"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "ok": {
+                          "type": "boolean"
+                        },
+                        "verifiedAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "ok"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Registry record not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "NOT_FOUND"
+                      ]
+                    },
+                    "qrvid": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "state",
+                    "qrvid"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Structured API failure or service error; never a verified result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Structured API failure or service error; never a verified result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Structured API failure or service error; never a verified result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Structured API failure or service error; never a verified result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "qrvid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^QRV-[A-Z0-9][A-Z0-9-]{2,127}$"
+            },
+            "description": "Canonical identifier; use uppercase in new integrations."
+          }
+        ],
+        "description": "Public. Check both HTTP status and exact lifecycle state. VERIFIED is a registry status, not independently verified issuer authority or a valid digital signature. Responses may expose recipient/owner/title; use synthetic or consented records."
+      }
+    },
+    "/api/v1/records/{qrvid}": {
+      "get": {
+        "operationId": "lookupRecord",
+        "summary": "Public record lookup",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Record envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "record": {
+                      "$ref": "#/components/schemas/Record"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "record"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Registry record not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "NOT_FOUND"
+                      ]
+                    },
+                    "qrvid": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "state",
+                    "qrvid"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Structured API failure or service error; never a verified result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Structured API failure or service error; never a verified result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Structured API failure or service error; never a verified result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "qrvid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^QRV-[A-Z0-9][A-Z0-9-]{2,127}$"
+            },
+            "description": "Canonical identifier; use uppercase in new integrations."
+          }
+        ],
+        "description": "May return recipient and title information. Do not log or redistribute unnecessary personal data."
+      }
+    },
+    "/api/v1/records": {
+      "get": {
+        "operationId": "listRegistryRecords",
+        "summary": "Operator registry listing",
+        "security": [
+          {
+            "RegistryBearer": []
+          },
+          {
+            "RegistryKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Registry list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "records": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Record"
+                      }
+                    },
+                    "count": {
+                      "type": "integer"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "records"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Structured API failure or service error; never a verified result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Structured API failure or service error; never a verified result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Structured API failure or service error; never a verified result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 250,
+              "default": 50
+            }
+          }
+        ],
+        "description": "Privileged global listing; not issuer-isolated."
+      },
+      "post": {
+        "operationId": "createRegistryRecord",
+        "summary": "Operator record creation",
+        "security": [
+          {
+            "RegistryBearer": []
+          },
+          {
+            "RegistryKey": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "recordType": {
+                    "type": "string"
+                  },
+                  "issuer": {
+                    "type": "string"
+                  },
+                  "owner": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "issueDate": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "expirationDate": {
+                    "type": "string",
+                    "format": "date",
+                    "nullable": true
+                  },
+                  "metadata": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "recordType",
+                  "issuer"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "VERIFIED",
+                        "REVOKED",
+                        "EXPIRED",
+                        "NOT_FOUND"
+                      ]
+                    },
+                    "qrvid": {
+                      "type": "string"
+                    },
+                    "record": {
+                      "$ref": "#/components/schemas/Record"
+                    },
+                    "verifyUrl": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "qrvid",
+                    "record",
+                    "verifyUrl"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Structured API failure or service error; never a verified result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Structured API failure or service error; never a verified result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Structured API failure or service error; never a verified result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Structured API failure or service error; never a verified result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Structured API failure or service error; never a verified result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Certificate owner and title required. Operator-controlled staging only. Issuance entitlement checking depends on deployment configuration. No idempotency key contract; do not automatically retry POST."
+      }
+    },
+    "/api/v1/records/{qrvid}/revoke": {
+      "post": {
+        "operationId": "revokeRegistryRecord",
+        "summary": "Operator revocation",
+        "security": [
+          {
+            "RegistryBearer": []
+          },
+          {
+            "RegistryKey": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "VERIFIED",
+                        "REVOKED",
+                        "EXPIRED",
+                        "NOT_FOUND"
+                      ]
+                    },
+                    "qrvid": {
+                      "type": "string"
+                    },
+                    "record": {
+                      "$ref": "#/components/schemas/Record"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "state",
+                    "qrvid",
+                    "record"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Structured API failure or service error; never a verified result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Registry record not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "NOT_FOUND"
+                      ]
+                    },
+                    "qrvid": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "state",
+                    "qrvid"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Structured API failure or service error; never a verified result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Structured API failure or service error; never a verified result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "qrvid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^QRV-[A-Z0-9][A-Z0-9-]{2,127}$"
+            },
+            "description": "Canonical identifier; use uppercase in new integrations."
+          }
+        ],
+        "description": "Shared operator authority, not issuer-isolated. Revocation affects an existing record; do not retry blindly."
+      }
+    },
+    "/api/v1/audit/{qrvid}": {
+      "get": {
+        "operationId": "auditRegistryRecord",
+        "summary": "Operator audit lookup",
+        "security": [
+          {
+            "RegistryBearer": []
+          },
+          {
+            "RegistryKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Recorded events, up to 250",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "qrvid": {
+                      "type": "string"
+                    },
+                    "events": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "event_type": {
+                            "type": "string"
+                          },
+                          "metadata": {
+                            "type": "object",
+                            "nullable": true
+                          },
+                          "created_at": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "events"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Structured API failure or service error; never a verified result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Structured API failure or service error; never a verified result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Structured API failure or service error; never a verified result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "qrvid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^QRV-[A-Z0-9][A-Z0-9-]{2,127}$"
+            },
+            "description": "Canonical identifier; use uppercase in new integrations."
+          }
+        ],
+        "description": "Privileged audit history may contain personal data; not proof of audit completeness."
+      }
+    },
+    "/api/v1/billing/catalog": {
+      "get": {
+        "operationId": "billingCatalog",
+        "summary": "Configured public commercial offers",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Approved Stripe-hosted offers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "offers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "checkoutUrl": {
+                            "type": "string"
+                          },
+                          "charges": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "amountCents": {
+                                  "type": "integer"
+                                },
+                                "interval": {
+                                  "type": "string",
+                                  "nullable": true
+                                },
+                                "intervalCount": {
+                                  "type": "integer",
+                                  "nullable": true
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "offers"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Structured API failure or service error; never a verified result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Catalog disabled or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "offers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "RegistryBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Server-only registry credential; not OAuth or JWT."
+      },
+      "RegistryKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-api-key",
+        "description": "Alternative server-only registry credential."
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "enum": [
+              false
+            ]
+          },
+          "service": {
+            "type": "string"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ]
+          },
+          "timestamp": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "error"
+        ]
+      },
+      "Record": {
+        "type": "object",
+        "properties": {
+          "qrvid": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "VERIFIED",
+              "REVOKED",
+              "EXPIRED",
+              "NOT_FOUND"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "VERIFIED",
+              "REVOKED",
+              "EXPIRED",
+              "NOT_FOUND"
+            ]
+          },
+          "verified": {
+            "type": "boolean"
+          },
+          "recordType": {
+            "type": "string"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string",
+            "nullable": true
+          },
+          "recipient": {
+            "type": "string",
+            "nullable": true
+          },
+          "title": {
+            "type": "string",
+            "nullable": true
+          },
+          "issueDate": {
+            "type": "string",
+            "nullable": true
+          },
+          "expirationDate": {
+            "type": "string",
+            "nullable": true
+          },
+          "hash": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "canonicalUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "integrity": {
+            "type": "object",
+            "properties": {
+              "hashAlgorithm": {
+                "type": "string"
+              },
+              "hashPresent": {
+                "type": "boolean"
+              },
+              "signatureValid": {
+                "type": "boolean",
+                "nullable": true
+              },
+              "note": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "qrvid",
+          "state",
+          "status",
+          "verified",
+          "recordType",
+          "issuer",
+          "canonicalUrl",
+          "integrity"
+        ]
+      }
+    }
+  },
+  "x-qrv-private-operations": [
+    "POST /api/v1/billing/webhook",
+    "GET /api/v1/billing/operator/onboarding",
+    "POST /api/v1/billing/operator/approve",
+    "POST /api/v1/billing/operator/suspend",
+    "POST /api/v1/billing/operator/reconcile",
+    "GET /api/v1/billing/operator/summary",
+    "POST /api/v1/billing/portal/session",
+    "GET /api/v1/billing/entitlement"
+  ],
+  "x-qrv-planned-capabilities": [
+    "Tenant-scoped credentials",
+    "External developer webhook subscriptions",
+    "Ed25519 validation",
+    "Published SDK packages",
+    "Self-service issuer registration"
+  ]
+}
