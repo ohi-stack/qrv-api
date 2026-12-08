@@ -132,25 +132,7 @@ CREATE INDEX IF NOT EXISTS idx_qr_objects_issuer_created ON qr_objects(issuer_id
 CREATE TABLE IF NOT EXISTS qr_issuer_credentials (
   key_id TEXT PRIMARY KEY,
   issuer_id VARCHAR(120) NOT NULL REFERENCES qr_issuers(issuer_id),
-  secret_digest TEXT NOT NULL CHECK(secret_digest ~ '^[0-9a-f]{64} ON qr_objects(qrvid);
-CREATE INDEX IF NOT EXISTS idx_qr_objects_status ON qr_objects(status);
-CREATE INDEX IF NOT EXISTS idx_qr_objects_hash ON qr_objects(hash);
-CREATE INDEX IF NOT EXISTS idx_qr_audit_qrvid ON qr_audit_log(qrvid);
-CREATE INDEX IF NOT EXISTS idx_qr_issuers_issuer_id ON qr_issuers(issuer_id);
-CREATE INDEX IF NOT EXISTS idx_qr_hash_registry_qrvid ON qr_hash_registry(qrvid);
-CREATE INDEX IF NOT EXISTS idx_qr_certificates_qrvid ON qr_certificates(qrvid);
-`;
-
-try {
-  await pool.query(sql);
-  console.log('QR-V API migration complete');
-} catch (error) {
-  console.error(error);
-  process.exitCode = 1;
-} finally {
-  await pool.end();
-}
-),
+  secret_digest TEXT NOT NULL CHECK(secret_digest ~ '^[0-9a-f]{64}$'),
   role TEXT NOT NULL CHECK(role IN ('reader','issuer','revoker','manager')),
   label VARCHAR(120) NOT NULL,
   expires_at TIMESTAMPTZ NOT NULL,
