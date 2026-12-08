@@ -194,3 +194,7 @@ A production release is accepted only when:
 8. missing records return `NOT_FOUND`.
 9. audit events exist for issuance, verification, and revocation.
 10. the configured data authority is singular and traceable to the intended Supabase/PostgreSQL project.
+
+## Developer contract
+
+The source-aligned OpenAPI document is `docs/openapi.json`, published at `https://api.qrv.network/openapi.json` after deployment. Registry write credentials are shared operator credentials, not tenant-scoped developer API keys. Internal billing operations are classified separately. Run `npm run test:openapi` to check registered routes and declared authorization; this does not replace runtime authorization or schema acceptance tests. Public responses can include personal information; use synthetic or consented test records. Ed25519 validation, distributed rate limiting and tenant isolation remain release gates.
