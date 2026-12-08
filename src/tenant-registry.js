@@ -4,6 +4,7 @@ const normalize=v=>String(v||'').trim().toUpperCase();
 const textField=(v,max)=>typeof v==='string'&&v.trim().length>0&&v.trim().length<=max;
 const validDate=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
 export function installTenantRegistry(app,{enabled,billingEnforced,pool,sendError,publicRecord,generateQrvid,hashPayload,platformOrigin,rateLimit}){
+  const tenantRateLimit=(req,res,next)=>enabled?rateLimit(req,res,next):next();
   const dispatch=(scope,handler)=>async(req,res,next)=>{
     if(!enabled)return next();
     res.set('Cache-Control','no-store');
@@ -27,12 +28,12 @@ export function installTenantRegistry(app,{enabled,billingEnforced,pool,sendErro
   const select=`SELECT o.*,c.recipient_name,c.certificate_title,c.issue_date,c.expiration_date
     FROM qr_objects o LEFT JOIN qr_certificates c ON c.qrvid=o.qrvid`;
   // Registered before the legacy routes. The public lookup /records/:qrvid remains public.
-  app.get('/api/v1/records',rateLimit,dispatch('read',async(db,id,req)=>{
+  app.get('/api/v1/records',tenantRateLimit,dispatch('read',async(db,id,req)=>{
     const raw=String(req.query.limit??'50');if(!/^\d{1,3}$/.test(raw)||Number(raw)<1||Number(raw)>250)return fail(422,'INVALID_REQUEST','limit must be 1–250');
     const r=await db.query(select+' WHERE o.issuer_id=$1 ORDER BY o.created_at DESC LIMIT $2',[id.issuerId,Number(raw)]);
     return {body:{ok:true,records:r.rows.map(publicRecord),count:r.rows.length,timestamp:new Date().toISOString()}};
   }));
-  app.post('/api/v1/records',rateLimit,dispatch('issue',async(db,id,req)=>{
+  app.post('/api/v1/records',tenantRateLimit,dispatch('issue',async(db,id,req)=>{
     // Never allow a manual quota to bypass active Stripe enforcement.
     if(billingEnforced)return fail(503,'TENANT_BILLING_PENDING','Tenant issuance requires billing migration before billing enforcement can be enabled');
     const b=req.body;if(!b||Array.isArray(b)||typeof b!=='object'||!['certificate','membership','product','document','asset','property'].includes(b.recordType))return fail(422,'INVALID_REQUEST','Supported recordType required');
@@ -55,7 +56,7 @@ export function installTenantRegistry(app,{enabled,billingEnforced,pool,sendErro
     if(!row)throw new Error('Missing created record');
     const record=publicRecord(row);return {status:201,body:{ok:true,state:record.state,qrvid,record,verifyUrl:platformOrigin+'/verify/'+encodeURIComponent(qrvid)}};
   }));
-  app.post('/api/v1/records/:qrvid/revoke',rateLimit,dispatch('revoke',async(db,id,req)=>{
+  app.post('/api/v1/records/:qrvid/revoke',tenantRateLimit,dispatch('revoke',async(db,id,req)=>{
     const qrvid=normalize(req.params.qrvid),reason=req.body?.reason;
     if(!format.test(qrvid)||!textField(reason,500))return fail(422,'INVALID_REQUEST','Valid QRVID and revocation reason required');
     const row=(await db.query('SELECT status FROM qr_objects WHERE qrvid=$1 AND issuer_id=$2 FOR UPDATE',[qrvid,id.issuerId])).rows[0];if(!row)return missing();
@@ -68,7 +69,7 @@ export function installTenantRegistry(app,{enabled,billingEnforced,pool,sendErro
     const result=(await db.query(select+' WHERE o.qrvid=$1 AND o.issuer_id=$2',[qrvid,id.issuerId])).rows[0];
     return {body:{ok:true,state:'REVOKED',qrvid,record:publicRecord(result),timestamp:new Date().toISOString()}};
   }));
-  app.get('/api/v1/audit/:qrvid',rateLimit,dispatch('read',async(db,id,req)=>{
+  app.get('/api/v1/audit/:qrvid',tenantRateLimit,dispatch('read',async(db,id,req)=>{
     const qrvid=normalize(req.params.qrvid);if(!format.test(qrvid))return fail(422,'INVALID_REQUEST','Invalid QRVID');
     const owned=await db.query('SELECT qrvid FROM qr_objects WHERE qrvid=$1 AND issuer_id=$2',[qrvid,id.issuerId]);if(!owned.rowCount)return missing();
     const r=await db.query('SELECT a.event_type,a.metadata,a.created_at FROM qr_audit_log a JOIN qr_objects o ON o.qrvid=a.qrvid WHERE a.qrvid=$1 AND o.issuer_id=$2 ORDER BY a.created_at DESC LIMIT 250',[qrvid,id.issuerId]);
