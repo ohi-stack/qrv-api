@@ -3,7 +3,7 @@
   "info": {
     "title": "QR-V Canonical API — integration contract",
     "version": "2.1.1",
-    "description": "Source-derived contract for the current single-issuer pilot; not production certification. Registry mutation credentials are shared operator credentials, not tenant-scoped developer keys. No automatic grants, digital signature validation, public developer webhook subscriptions, or SDK package publication are asserted."
+    "description": "Source-derived contract for the current single-issuer pilot; not production certification. Registry mutation credentials are shared operator credentials, not tenant-scoped developer keys. No automatic grants, digital signature validation, public developer webhook subscriptions, or SDK package publication are asserted. Opt-in tenant authorization uses issuer-bound credentials with role permissions and explicit pilot quotas; legacy operator mode is limited to unassigned records. Tenant issuance is unavailable while existing Stripe entitlement enforcement is enabled."
   },
   "servers": [
     {
@@ -479,6 +479,12 @@
               }
             }
           },
+          "403": {
+            "description": "Role, issuer scope or entitlement denied"
+          },
+          "429": {
+            "description": "Tenant request rate limit exceeded"
+          },
           "500": {
             "description": "Structured API failure or service error; never a verified result",
             "content": {
@@ -512,7 +518,7 @@
             }
           }
         ],
-        "description": "Privileged global listing; not issuer-isolated."
+        "description": "Tenant mode lists only records assigned to the authenticated issuer. Legacy mode lists unassigned records only. No published self-service key provisioning. No automatic mutation retry."
       },
       "post": {
         "operationId": "createRegistryRecord",
@@ -635,6 +641,9 @@
               }
             }
           },
+          "429": {
+            "description": "Tenant request rate limit exceeded"
+          },
           "500": {
             "description": "Structured API failure or service error; never a verified result",
             "content": {
@@ -656,7 +665,7 @@
             }
           }
         },
-        "description": "Certificate owner and title required. Operator-controlled staging only. Issuance entitlement checking depends on deployment configuration. No idempotency key contract; do not automatically retry POST."
+        "description": "Tenant mode derives issuer identity from credentials, requires issue scope and an approved pilot quota. Stripe-enforced tenant issuance is unavailable until billing migration. Legacy mode creates unassigned records. No published self-service key provisioning. No automatic mutation retry."
       }
     },
     "/api/v1/records/{qrvid}/revoke": {
@@ -733,6 +742,9 @@
               }
             }
           },
+          "403": {
+            "description": "Role, issuer scope or entitlement denied"
+          },
           "404": {
             "description": "Registry record not found",
             "content": {
@@ -768,6 +780,9 @@
               }
             }
           },
+          "429": {
+            "description": "Tenant request rate limit exceeded"
+          },
           "500": {
             "description": "Structured API failure or service error; never a verified result",
             "content": {
@@ -801,7 +816,7 @@
             "description": "Canonical identifier; use uppercase in new integrations."
           }
         ],
-        "description": "Shared operator authority, not issuer-isolated. Revocation affects an existing record; do not retry blindly."
+        "description": "Tenant mode requires revoke scope and matching persistent issuer ownership; cross-tenant and unassigned records return 404. No published self-service key provisioning. No automatic mutation retry."
       }
     },
     "/api/v1/audit/{qrvid}": {
@@ -867,6 +882,15 @@
               }
             }
           },
+          "403": {
+            "description": "Role, issuer scope or entitlement denied"
+          },
+          "404": {
+            "description": "Record unavailable to this issuer"
+          },
+          "429": {
+            "description": "Tenant request rate limit exceeded"
+          },
           "500": {
             "description": "Structured API failure or service error; never a verified result",
             "content": {
@@ -900,7 +924,7 @@
             "description": "Canonical identifier; use uppercase in new integrations."
           }
         ],
-        "description": "Privileged audit history may contain personal data; not proof of audit completeness."
+        "description": "Tenant mode requires read scope and persistent issuer ownership; cross-tenant records return 404. Legacy mode reads unassigned records only. No published self-service key provisioning. No automatic mutation retry."
       }
     },
     "/api/v1/billing/catalog": {
@@ -1004,13 +1028,13 @@
       "RegistryBearer": {
         "type": "http",
         "scheme": "bearer",
-        "description": "Server-only registry credential; not OAuth or JWT."
+        "description": "Server-only credential: legacy shared operator key when tenant mode is disabled (unassigned records only), or issuer-bound qrvk credential when tenant mode is enabled. Never expose in browser code."
       },
       "RegistryKey": {
         "type": "apiKey",
         "in": "header",
         "name": "x-api-key",
-        "description": "Alternative server-only registry credential."
+        "description": "Server-only credential: legacy shared operator key when tenant mode is disabled (unassigned records only), or issuer-bound qrvk credential when tenant mode is enabled. Never expose in browser code."
       }
     },
     "schemas": {
@@ -1159,10 +1183,34 @@
     "GET /api/v1/billing/entitlement"
   ],
   "x-qrv-planned-capabilities": [
-    "Tenant-scoped credentials",
     "External developer webhook subscriptions",
     "Ed25519 validation",
     "Published SDK packages",
-    "Self-service issuer registration"
-  ]
+    "Self-service issuer registration",
+    "Tenant billing reconciliation and portal integration",
+    "Multi-user issuer console and MFA"
+  ],
+  "x-qrv-tenant-auth": {
+    "enabledByDefault": false,
+    "roles": {
+      "reader": [
+        "read"
+      ],
+      "issuer": [
+        "read",
+        "issue"
+      ],
+      "revoker": [
+        "read",
+        "revoke"
+      ],
+      "manager": [
+        "read",
+        "issue",
+        "revoke"
+      ]
+    },
+    "provisioning": "Offline authorized operator only",
+    "legacyRecords": "Unassigned by default; explicit provenance review required"
+  }
 }
