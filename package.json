@@ -11,9 +11,10 @@
     "build": "echo Build complete",
     "migrate": "node scripts/migrate.js",
     "acceptance:live": "node scripts/acceptance-live.mjs",
-    "validate:prod": "npm run check && npm run build && npm run test:billing && npm run test:entitlements",
+    "validate:prod": "npm run check && npm run build && npm run test:billing && npm run test:entitlements && npm run test:subscriptions",
     "test:billing": "node scripts/test-billing-catalog.mjs",
-    "test:entitlements": "node scripts/test-payment-entitlements.mjs"
+    "test:entitlements": "node scripts/test-payment-entitlements.mjs",
+    "test:subscriptions": "node scripts/test-subscription-lifecycle.mjs"
   },
   "keywords": [
     "qrv",

@@ -27,7 +27,7 @@ export function paidCheckout(event,env=process.env){
 export async function stripeRead(path,env=process.env,request=fetch){
   const key=env.QRV_STRIPE_READ_KEY||'';
   if(!/^(rk|sk)_live_/.test(key))throw new Error('Provider disabled');
-  const response=await request('https://api.stripe.com/v1/'+path,{headers:{authorization:'Bearer '+key,accept:'application/json'},signal:AbortSignal.timeout(5000),redirect:'error'});
+  const response=await request('https://api.stripe.com/v1/'+path,{headers:{authorization:'Bearer '+key,accept:'application/json','Stripe-Version':'2024-06-20'},signal:AbortSignal.timeout(5000),redirect:'error'});
   if(!response.ok)throw new Error('Provider unavailable');
   return response.json();
 }
