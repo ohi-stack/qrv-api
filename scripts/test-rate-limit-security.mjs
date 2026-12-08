@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import {createCounter,createPublicRateLimit,positiveInt} from '../src/public-rate-limit.js';
+import {trustedProxy} from '../src/trusted-proxy.js';
+
+for (const input of ['','0','-1','1.5','NaN','Infinity','1e3',' 1','9007199254740993']) assert.throws(()=>positiveInt('limit',input,240,1000000));
+assert.equal(positiveInt('limit',undefined,240,1000000),240);
+assert.equal(trustedProxy(''),false);
+assert.deepEqual(trustedProxy('127.0.0.1,::1'),['127.0.0.1','::1']);
+for(const bad of ['true','1','0.0.0.0/0','::/0','127.0.0.1,']) assert.throws(()=>trustedProxy(bad));
+let now=0;
+const consume=createCounter(2,1000,2,()=>now);
+assert.equal(consume('a').status,200);
+assert.equal(consume('a').status,200);
+assert.deepEqual(consume('a'),{status:429,retryAfter:1,notify:true});
+assert.equal(consume('a').notify,false);
+assert.equal(consume('b').status,200);
+assert.equal(consume('c').status,503);
+assert.equal(consume('a').status,429);
+now=1000;
+assert.equal(consume('c').status,200);
+assert.equal(consume('a').status,200);
+
+const events=[];
+const mw=createPublicRateLimit(2,60000,10,(_res,status)=>status,x=>events.push(x));
+const res={setHeader(k,v){assert.equal(k,'Retry-After');assert.ok(Number(v)>0)}};
+const hit=header=>mw({ip:'127.0.0.1',headers:{'x-forwarded-for':header}},res,()=>200);
+assert.equal(hit('198.51.100.1'),200);
+assert.equal(hit('198.51.100.2'),200);
+assert.equal(hit('198.51.100.3'),429);
+assert.equal(hit('198.51.100.4'),429);
+assert.equal(events.length,1);
+assert.ok(!events[0].includes('127.0.0.1'));
+console.log('API rate-limit regression passed');
