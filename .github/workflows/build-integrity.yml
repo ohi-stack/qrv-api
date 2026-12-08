@@ -1,0 +1,45 @@
+name: QR-V Build Integrity Gateway
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  integrity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      npm_config_registry: https://registry.npmjs.org/
+      npm_config_strict_ssl: 'true'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Security unit tests
+        run: node --test scripts/test-build-integrity.mjs
+      - name: Pre-install registry and lockfile gate
+        run: node scripts/build-integrity.mjs preflight
+      - name: Locked install without lifecycle scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/ --strict-ssl=true
+      - name: Verify native package before build
+        run: node scripts/build-integrity.mjs native
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+      - name: Build and test
+        run: npm run validate:prod
+      - name: Verify native package after build
+        run: node scripts/build-integrity.mjs native
+      - name: SBOM and unsigned receipt
+        run: |
+          npm sbom --sbom-format cyclonedx > qrv-build-evidence/sbom.json
+          node scripts/build-integrity.mjs receipt api
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: qrv-build-integrity-evidence
+          path: qrv-build-evidence/
+          if-no-files-found: error

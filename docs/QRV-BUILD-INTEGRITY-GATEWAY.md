@@ -1,0 +1,10 @@
+# QR-V Build Integrity Gateway — 0.1
+Tracking: QRV-SEC-2026-003. First CI gate, not a production authorization service.
+
+Run `node --test scripts/test-build-integrity.mjs` then `node scripts/build-integrity.mjs preflight`, `npm ci --ignore-scripts --no-audit --no-fund`, `node scripts/build-integrity.mjs native`, `npm run validate:prod`, and generate the SBOM and receipt as in the workflow. The npm registry is restricted to the public HTTPS registry, including all locked package URLs; unsupported dependencies or missing SHA-512 hashes fail closed. npm ci checks manifest/lock consistency. Lifecycle scripts are disabled during installation. The Linux x64 esbuild optional binary is compared byte-for-byte with the cached archive whose SHA-512 matches the committed lock, before and after build. The archive and lock must originate from reviewed source. Other native dependencies are not independently checked. The workflow is unprivileged and uploads unsigned evidence only.
+
+GHSA-gv7w-rqvm-qjhr was withdrawn from the npm ecosystem due to incorrect attribution; the reported vulnerable distribution was Deno. This is preventive hardening, not a claim of npm esbuild exposure. No forced esbuild update.
+
+API currently lacks a committed package-lock.json. The gate intentionally fails before installation until a reviewed lockfile is committed. The API build is source-only; no compiled artifact is claimed.
+
+Limitations: not a sandbox, cannot defend against an already compromised runner, Node runtime, or trusted lockfile; repository workflow changes require protected review. CI gate does not secure existing deployment workflows automatically. The audit checks production dependencies at high severity; build-time dependency policy requires follow-up. Required status checks, signed attestations, release promotion, deployment-side verification, additional executable types, environment isolation and external development environments remain separate work. Do not publish evidence as a QR-V verified credential or deploy based on it alone.
