@@ -4,6 +4,7 @@ import cors from 'cors';
 import dotenv from 'dotenv';
 import pg from 'pg';
 import crypto from 'crypto';
+import {readFileSync} from 'node:fs';
 import {loadBillingCatalog} from './src/billing-catalog.js';
 import {portalSettings,createCustomerPortal} from './src/customer-billing-portal.js';
 import {verifyStripeEvent,paidCheckout,currentPaymentStatus,consumeEntitlement} from './src/payment-entitlements.js';
@@ -52,6 +53,9 @@ async function audit(client,qrvid,eventType,metadata={}){try{await client.query(
 async function findRecord(qrvid){const r=await pool.query(`SELECT o.*,c.recipient_name,c.certificate_title,c.issue_date,c.expiration_date FROM qr_objects o LEFT JOIN qr_certificates c ON c.qrvid=o.qrvid WHERE o.qrvid=$1 LIMIT 1`,[qrvid]);return r.rows[0]||null;}
 
 app.get('/',(_req,res)=>res.json({ok:true,service:SERVICE,version:VERSION,architecture:'two-node-consolidated',platform:PLATFORM_ORIGIN,role:'canonical-api-and-registry-node',dataBackend:DATA_BACKEND}));
+// Public, read-only integration contract; no credentials or deployment configuration.
+const integrationSpec=JSON.parse(readFileSync(new URL('./docs/openapi.json',import.meta.url),'utf8'));
+app.get('/openapi.json',(_req,res)=>res.set('Cache-Control','public, max-age=300').json(integrationSpec));
 app.get('/healthz',(_req,res)=>res.json({ok:true,status:'ok',service:SERVICE,version:VERSION,timestamp:now()}));
 app.get('/health',(_req,res)=>res.json({ok:true,status:'ok',service:SERVICE,version:VERSION,timestamp:now()}));
 app.get('/version',(_req,res)=>res.json({ok:true,service:SERVICE,version:VERSION,startedAt:STARTED_AT,architecture:'two-node-consolidated',dataBackend:DATA_BACKEND,ed25519:'not-enabled'}));
