@@ -28,7 +28,7 @@ try{
  const privateRes=await request('/api/v1/records',a,body);assert.equal(privateRes.status,201);const privateCreated=await privateRes.json();
  assert.equal(privateCreated.record.privacyLevel,'private');assert.equal(privateCreated.record.owner,body.owner);
  const publicRes=await request('/api/v1/records',a,{...body,privacyLevel:'public'});assert.equal(publicRes.status,201);const publicCreated=await publicRes.json();
- const select=async qrvid=>(await db.query('SELECT o.*,c.recipient_name,c.certificate_title,c.issue_date,c.expiration_date FROM qr_objects o LEFT JOIN qr_certificates c USING(qrvid) WHERE o.qrvid=$1',[qrvid])).rows[0];
+ const select=async qrvid=>(await db.query('SELECT o.*,c.recipient_name,c.certificate_title,c.issue_date::text AS issue_date,c.expiration_date::text AS expiration_date FROM qr_objects o LEFT JOIN qr_certificates c USING(qrvid) WHERE o.qrvid=$1',[qrvid])).rows[0];
  assert.equal(projectRecord(await select(privateCreated.qrvid),{origin}).owner,undefined);
  assert.equal(projectRecord(await select(publicCreated.qrvid),{origin}).owner,body.owner);
  assert.equal((await request('/api/v1/records/'+privateCreated.qrvid+'/revoke',b,{reason:'denied'})).status,404);
