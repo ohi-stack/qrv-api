@@ -26,7 +26,7 @@ export function installTenantRegistry(app,{enabled,billingEnforced,pool,sendErro
   };
   const fail=(status,error,message)=>({status,error,message});
   const missing=()=>fail(404,'NOT_FOUND','Record not found');
-  const select=`SELECT o.*,c.recipient_name,c.certificate_title,c.issue_date,c.expiration_date
+  const select=`SELECT o.*,c.recipient_name,c.certificate_title,c.issue_date::text AS issue_date,c.expiration_date::text AS expiration_date
     FROM qr_objects o LEFT JOIN qr_certificates c ON c.qrvid=o.qrvid`;
   // Registered before the legacy routes. The public lookup /records/:qrvid remains public.
   app.get('/api/v1/records',tenantRateLimit,dispatch('read',async(db,id,req)=>{
