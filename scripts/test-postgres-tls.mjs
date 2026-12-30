@@ -13,11 +13,14 @@ assert.equal(postgresConnectionConfig(sample,{...supabase,PGSSLMODE:'require'}).
 assert.throws(()=>postgresConnectionConfig(sample+'?sslmode=disable',supabase),/Plaintext/);
 assert.throws(()=>postgresConnectionConfig(sample+'?sslmode=prefer',supabase),/Verified/);
 assert.throws(()=>postgresConnectionConfig(sample+'?sslmode=verify-full&sslmode=disable',supabase),/Ambiguous/);
-for (const key of ['ssl','sslkey','sslcert','sslrootcert','uselibpqcompat']) {
+for (const key of ['ssl','sslkey','sslcert','sslrootcert','uselibpqcompat','host','port','user','password','dbname','sslnegotiation','options']) {
   assert.throws(()=>postgresConnectionConfig(sample+'?'+key+'=override',supabase),/Unsupported/);
 }
 assert.throws(()=>postgresConnectionConfig('postgresql://user:sample@untrusted.example:5432/postgres',supabase),/Supabase/);
 assert.throws(()=>postgresConnectionConfig('postgresql://user:sample@external.example:5432/postgres',{PGSSLMODE:'disable'}),/Plaintext/);
 assert.deepEqual(postgresConnectionConfig('postgresql://qrv:qrv@127.0.0.1:5432/qrv',{PGSSLMODE:'disable',NODE_ENV:'production'}).ssl,false);
 assert.deepEqual(postgresConnectionConfig('postgresql://user:sample@external.example:5432/postgres',{}).ssl,{rejectUnauthorized:true});
-console.log('16 verified PostgreSQL TLS configuration checks passed');
+assert.throws(()=>postgresConnectionConfig('postgresql://u:p@localhost/db?host=external.example&sslmode=disable',{}),/Unsupported/);
+assert.throws(()=>postgresConnectionConfig('postgresql://u:synthetic-secret@[invalid/db',{}),error=>error.message==='Invalid PostgreSQL connection URL'&&!('input' in error));
+assert.equal(new pg.Client(postgresConnectionConfig(sample+'?sslmode=verify-full&application_name=qrv-api',supabase)).connectionParameters.host,'aws-1-us-east-1.pooler.supabase.com');
+console.log('Verified PostgreSQL TLS, routing override, and safe validation checks passed');
