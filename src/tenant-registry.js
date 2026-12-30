@@ -1,3 +1,4 @@
+import {parsePrivacyLevel} from './record-privacy.js';
 import {authorizeTenant,credentialToken,consumePilotQuota,tenantAudit} from './issuer-authorization.js';
 const format=/^QRV-[A-Z0-9][A-Z0-9-]{2,115}$/;
 const normalize=v=>String(v||'').trim().toUpperCase();
@@ -38,6 +39,7 @@ export function installTenantRegistry(app,{enabled,billingEnforced,pool,sendErro
     if(billingEnforced)return fail(503,'TENANT_BILLING_PENDING','Tenant issuance requires billing migration before billing enforcement can be enabled');
     const b=req.body;if(!b||Array.isArray(b)||typeof b!=='object'||!['certificate','membership','product','document','asset','property'].includes(b.recordType))return fail(422,'INVALID_REQUEST','Supported recordType required');
     if((Object.hasOwn(b,'issuer')&&b.issuer!==id.issuerName)||(Object.hasOwn(b,'issuerId')&&b.issuerId!==id.issuerId))return fail(403,'ISSUER_SCOPE_DENIED','Issuer scope mismatch');
+    const privacyLevel=parsePrivacyLevel(b.privacyLevel);if(!privacyLevel)return fail(422,'INVALID_PRIVACY_LEVEL','privacyLevel must be public, restricted or private');
     const owner=b.owner??b.recipient??null,title=b.title??b.certificateTitle??null;
     if((owner!==null&&!textField(owner,255))||(title!==null&&!textField(title,255))||(b.recordType==='certificate'&&(!owner||!title)))return fail(422,'INVALID_REQUEST','Valid certificate owner and title required');
     const issueDate=b.issueDate??new Date().toISOString().slice(0,10),expirationDate=b.expirationDate??null;
@@ -46,8 +48,8 @@ export function installTenantRegistry(app,{enabled,billingEnforced,pool,sendErro
     if(!metadata||typeof metadata!=='object'||Array.isArray(metadata)||JSON.stringify(metadata).length>16384)return fail(422,'INVALID_REQUEST','Invalid metadata');
     if(!await consumePilotQuota(db,id.issuerId))return fail(403,'ENTITLEMENT_REQUIRED','Approved unexpired tenant pilot quota required');
     const qrvid=generateQrvid(b.recordType),issuer=id.issuerName,recordType=b.recordType;
-    const hash=hashPayload({qrvid,recordType,issuer,issuerId:id.issuerId,owner,title,issueDate,expirationDate,metadata});
-    await db.query("INSERT INTO qr_objects(qrvid,record_type,issuer,issuer_id,owner,hash,status) VALUES($1,$2,$3,$4,$5,$6,'verified')",[qrvid,recordType,issuer,id.issuerId,owner,hash]);
+    const hash=hashPayload({qrvid,recordType,issuer,issuerId:id.issuerId,owner,title,issueDate,expirationDate,metadata,privacyLevel});
+    await db.query("INSERT INTO qr_objects(qrvid,record_type,issuer,issuer_id,owner,hash,status,privacy_level) VALUES($1,$2,$3,$4,$5,$6,'verified',$7)",[qrvid,recordType,issuer,id.issuerId,owner,hash,privacyLevel]);
     await db.query("INSERT INTO qr_hash_registry(qrvid,hash,algorithm) VALUES($1,$2,'sha256')",[qrvid,hash]);
     if(recordType==='certificate')await db.query("INSERT INTO qr_certificates(qrvid,recipient_name,certificate_title,issuer_name,issue_date,expiration_date,status,metadata) VALUES($1,$2,$3,$4,$5,$6,'verified',$7)",[qrvid,owner,title,issuer,issueDate,expirationDate,metadata]);
     await db.query("INSERT INTO qr_audit_log(qrvid,event_type,metadata) VALUES($1,'CREATE',$2)",[qrvid,{issuerId:id.issuerId,keyId:id.keyId}]);
