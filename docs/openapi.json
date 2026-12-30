@@ -1,7 +1,7 @@
 {
   "openapi": "3.0.3",
   "info": {
-    "title": "QR-V Canonical API — integration contract",
+    "title": "QR-V Canonical API \u2014 integration contract",
     "version": "2.1.1",
     "description": "Source-derived contract for the current single-issuer pilot; not production certification. Registry mutation credentials are shared operator credentials, not tenant-scoped developer keys. No automatic grants, digital signature validation, public developer webhook subscriptions, or SDK package publication are asserted. Opt-in tenant authorization uses issuer-bound credentials with role permissions and explicit pilot quotas; legacy operator mode is limited to unassigned records. Tenant issuance is unavailable while existing Stripe entitlement enforcement is enabled."
   },
@@ -310,7 +310,7 @@
             "description": "Canonical identifier; use uppercase in new integrations."
           }
         ],
-        "description": "Public. Check both HTTP status and exact lifecycle state. VERIFIED is a registry status, not independently verified issuer authority or a valid digital signature. Responses may expose recipient/owner/title; use synthetic or consented records."
+        "description": "Public. VERIFIED means registry lifecycle validity, not independently verified issuer authority or a valid digital signature. Privacy defaults to private; subject and title appear only for explicitly public records."
       }
     },
     "/api/v1/records/{qrvid}": {
@@ -422,7 +422,7 @@
             "description": "Canonical identifier; use uppercase in new integrations."
           }
         ],
-        "description": "May return recipient and title information. Do not log or redistribute unnecessary personal data."
+        "description": "Public lookup. Private or unknown visibility exposes minimal validity information; restricted records may expose dates, but subject, title and hash are omitted unless explicitly public."
       }
     },
     "/api/v1/records": {
@@ -561,6 +561,16 @@
                   },
                   "metadata": {
                     "type": "object"
+                  },
+                  "privacyLevel": {
+                    "type": "string",
+                    "enum": [
+                      "public",
+                      "restricted",
+                      "private"
+                    ],
+                    "default": "private",
+                    "description": "Explicit issuer-approved public disclosure only; restricted omits identifying subject/title, private exposes only registry validity."
                   }
                 },
                 "required": [
@@ -1157,6 +1167,15 @@
                 "type": "string"
               }
             }
+          },
+          "privacyLevel": {
+            "type": "string",
+            "enum": [
+              "public",
+              "restricted",
+              "private"
+            ],
+            "description": "Missing or unknown historical visibility is treated as private. Public responses omit non-approved fields."
           }
         },
         "required": [
@@ -1167,7 +1186,8 @@
           "recordType",
           "issuer",
           "canonicalUrl",
-          "integrity"
+          "integrity",
+          "privacyLevel"
         ]
       }
     }
