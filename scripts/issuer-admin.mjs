@@ -1,3 +1,4 @@
+import {postgresConnectionConfig} from '../src/postgres-tls.js';
 import dotenv from 'dotenv';
 import pg from 'pg';
 import {generateCredential,validIssuerId,validRole,tenantAudit} from '../src/issuer-authorization.js';
@@ -9,7 +10,7 @@ const bounded=(v,max)=>typeof v==='string'&&v.trim().length>0&&v.trim().length<=
 if(!process.env.DATABASE_URL||!validIssuerId(issuerId)||!['create','key','revoke-key','suspend','quota','suspend-quota','assign-legacy'].includes(action)){
  console.error(usage);process.exit(1);
 }
-const pool=new pg.Pool({connectionString:process.env.DATABASE_URL,ssl:process.env.PGSSLMODE==='disable'?false:{rejectUnauthorized:true},max:1});
+const pool=new pg.Pool({...postgresConnectionConfig(process.env.DATABASE_URL),max:1});
 let db,output;
 try{
  db=await pool.connect();await db.query('BEGIN');
