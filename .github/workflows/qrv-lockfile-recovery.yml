@@ -1,0 +1,54 @@
+name: QR-V Lockfile Recovery (candidate only)
+on:
+  push:
+    branches: ['fix/qrv-2027-prod-002-migration']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate:
+    if: github.ref == 'refs/heads/fix/qrv-2027-prod-002-migration'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      npm_config_registry: https://registry.npmjs.org/
+      npm_config_strict_ssl: 'true'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '20'
+      - name: Generate candidate lockfile from manifest
+        id: generate
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Verify locked installation
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+      - name: Validate application
+        run: npm run validate:prod
+      - name: Upload candidate for human review (not a release artifact)
+        if: always() && steps.generate.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: qrv-lockfile-candidate
+          path: package-lock.json
+          if-no-files-found: error
+          retention-days: 7
+  live-probe:
+    if: github.ref == 'refs/heads/fix/qrv-2027-prod-002-migration'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Probe public production readiness without credentials
+        shell: bash
+        run: |
+          failed=0
+          for route in healthz readyz version; do
+            status=$(curl --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_code}' "https://api.qrv.network/$route") || failed=1
+            echo "$route HTTP $status"
+            if [ "$status" != 200 ]; then failed=1; fi
+          done
+          exit "$failed"

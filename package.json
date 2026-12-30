@@ -7,7 +7,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "check": "node --check server.js && node --check scripts/migrate.js && node --check scripts/acceptance-live.mjs",
+    "check": "node --check server.js && node --check scripts/migrate.js && node --check scripts/acceptance-live.mjs && node --check src/registry-schema.js",
     "build": "echo Build complete",
     "migrate": "node scripts/migrate.js",
     "acceptance:live": "node scripts/acceptance-live.mjs",
@@ -35,5 +35,8 @@
   },
   "engines": {
     "node": ">=20"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.4"
   }
 }
