@@ -11,7 +11,7 @@
     "build": "echo Build complete",
     "migrate": "node scripts/migrate.js",
     "acceptance:live": "node scripts/acceptance-live.mjs",
-    "validate:prod": "npm run check && npm run build && npm run test:migration && npm run test:legacy-registry && npm run test:privacy && npm run test:registry-lifecycle && npm run test:billing && npm run test:entitlements && npm run test:subscriptions && npm run test:portal && npm run test:openapi && npm run test:rate-limit && npm run test:tenant",
+    "validate:prod": "npm run check && npm run build && npm run test:migration && npm run test:legacy-registry && npm run test:privacy && npm run test:registry-lifecycle && npm run test:billing && npm run test:entitlements && npm run test:subscriptions && npm run test:portal && npm run test:openapi && npm run test:rate-limit && npm run test:tenant && npm run test:postgres-tls",
     "test:billing": "node scripts/test-billing-catalog.mjs",
     "test:entitlements": "node scripts/test-payment-entitlements.mjs",
     "test:subscriptions": "node scripts/test-subscription-lifecycle.mjs",
@@ -23,7 +23,8 @@
     "test:migration": "node scripts/test-migration-schema.mjs",
     "test:legacy-registry": "node scripts/test-legacy-registry.mjs",
     "test:privacy": "node scripts/test-record-privacy.mjs",
-    "test:registry-lifecycle": "node scripts/test-registry-lifecycle.mjs"
+    "test:registry-lifecycle": "node scripts/test-registry-lifecycle.mjs",
+    "test:postgres-tls": "node scripts/test-postgres-tls.mjs"
   },
   "keywords": [
     "qrv",
