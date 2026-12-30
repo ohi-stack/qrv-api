@@ -1,3 +1,4 @@
+import {postgresConnectionConfig} from './src/postgres-tls.js';
 import {projectRecord,parsePrivacyLevel} from './src/record-privacy.js';
 import {assertRegistryReady} from './src/registry-schema.js';
 import express from 'express';
@@ -40,7 +41,7 @@ const allowedOrigins = new Set((process.env.CORS_ORIGINS || process.env.CORS_ALL
 
 app.use(cors({origin(origin,cb){if(!origin||allowedOrigins.has(origin)) return cb(null,true); return cb(new Error('CORS origin denied'));},methods:['GET','POST','OPTIONS'],allowedHeaders:['content-type','authorization','x-api-key','x-request-id']}));
 
-const pool = DATABASE_URL ? new Pool({connectionString:DATABASE_URL,ssl:process.env.PGSSLMODE==='disable'?false:{rejectUnauthorized:false},max:Number(process.env.DATABASE_POOL_MAX||20),connectionTimeoutMillis:Number(process.env.PG_CONNECTION_TIMEOUT_MS||5000),idleTimeoutMillis:Number(process.env.PG_IDLE_TIMEOUT_MS||10000)}) : null;
+const pool = DATABASE_URL ? new Pool({...postgresConnectionConfig(DATABASE_URL),max:Number(process.env.DATABASE_POOL_MAX||20),connectionTimeoutMillis:Number(process.env.PG_CONNECTION_TIMEOUT_MS||5000),idleTimeoutMillis:Number(process.env.PG_IDLE_TIMEOUT_MS||10000)}) : null;
 if(pool) pool.on('error',e=>console.error('PostgreSQL pool error:',e.message));
 
 const now=()=>new Date().toISOString();

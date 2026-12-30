@@ -1,3 +1,4 @@
+import { postgresConnectionConfig } from '../src/postgres-tls.js';
 import dotenv from 'dotenv';
 import pg from 'pg';
 import { registrySchemaSql } from '../src/registry-schema.js';
@@ -11,8 +12,7 @@ if (!process.env.DATABASE_URL) {
 }
 
 const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  ssl: process.env.PGSSLMODE === 'disable' ? false : { rejectUnauthorized: false }
+  ...postgresConnectionConfig(process.env.DATABASE_URL)
 });
 
 
