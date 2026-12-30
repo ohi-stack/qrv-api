@@ -14,6 +14,10 @@ CREATE TABLE IF NOT EXISTS qr_objects (
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+-- The restored March registry already has qr_objects but lacks updated_at.
+ALTER TABLE qr_objects ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
+ALTER TABLE qr_objects ADD COLUMN IF NOT EXISTS privacy_level TEXT NOT NULL DEFAULT 'private'
+  CHECK(privacy_level IN ('public','restricted','private'));
 ALTER TABLE qr_objects ADD COLUMN IF NOT EXISTS signature TEXT;
 ALTER TABLE qr_objects ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ;
 ALTER TABLE qr_objects ADD COLUMN IF NOT EXISTS revocation_reason TEXT;
@@ -149,10 +153,37 @@ CREATE INDEX IF NOT EXISTS idx_qr_audit_qrvid ON qr_audit_log(qrvid);
 CREATE INDEX IF NOT EXISTS idx_qr_issuers_issuer_id ON qr_issuers(issuer_id);
 CREATE INDEX IF NOT EXISTS idx_qr_hash_registry_qrvid ON qr_hash_registry(qrvid);
 CREATE INDEX IF NOT EXISTS idx_qr_certificates_qrvid ON qr_certificates(qrvid);
+-- API-only registry. Supabase browser roles and PUBLIC receive no direct privileges.
+DO $registry_access$
+DECLARE target_table text; role_name text; seq_name text;
+BEGIN
+  FOREACH target_table IN ARRAY ARRAY['qr_objects','qr_certificates','qr_issuers','qr_hash_registry','qr_audit_log',
+    'qr_billing_events','qr_billing_checkouts','qr_billing_entitlements','qr_billing_operator_log','qr_billing_periods',
+    'qr_issuer_credentials','qr_issuer_authorization_log','qr_issuer_pilot_quotas'] LOOP
+    EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY',target_table);
+    EXECUTE format('REVOKE ALL PRIVILEGES ON TABLE public.%I FROM PUBLIC',target_table);
+    seq_name := NULL;
+    IF EXISTS (SELECT 1 FROM information_schema.columns c WHERE c.table_schema='public'
+        AND c.table_name=target_table AND c.column_name='id') THEN
+      seq_name := pg_get_serial_sequence(format('public.%I',target_table),'id');
+    END IF;
+    IF seq_name IS NOT NULL THEN
+      EXECUTE format('REVOKE ALL PRIVILEGES ON SEQUENCE %s FROM PUBLIC',seq_name);
+    END IF;
+    FOREACH role_name IN ARRAY ARRAY['anon','authenticated'] LOOP
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname=role_name) THEN
+        EXECUTE format('REVOKE ALL PRIVILEGES ON TABLE public.%I FROM %I',target_table,role_name);
+        IF seq_name IS NOT NULL THEN
+          EXECUTE format('REVOKE ALL PRIVILEGES ON SEQUENCE %s FROM %I',seq_name,role_name);
+        END IF;
+      END IF;
+    END LOOP;
+  END LOOP;
+END $registry_access$;
 `;
 export async function assertRegistryReady(db) {
   // LIMIT 0 validates table existence and read authorization without reading records.
-  await db.query(`SELECT 1 FROM qr_objects WHERE false UNION ALL
+  await db.query(`SELECT 1 FROM qr_objects WHERE false AND privacy_level IS NOT NULL AND updated_at IS NULL UNION ALL
     SELECT 1 FROM qr_certificates WHERE false UNION ALL
     SELECT 1 FROM qr_issuers WHERE false UNION ALL
     SELECT 1 FROM qr_hash_registry WHERE false UNION ALL
@@ -166,4 +197,21 @@ export async function assertRegistryReady(db) {
     SELECT 1 FROM qr_issuer_authorization_log WHERE false UNION ALL
     SELECT 1 FROM qr_issuer_pilot_quotas WHERE false
     LIMIT 0`);
+  const security=await db.query(`SELECT count(*)::int AS enabled FROM pg_class c
+    JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname='public' AND c.relkind='r' AND c.relrowsecurity
+    AND c.relname IN ('qr_objects','qr_certificates','qr_issuers','qr_hash_registry','qr_audit_log',
+      'qr_billing_events','qr_billing_checkouts','qr_billing_entitlements','qr_billing_operator_log','qr_billing_periods',
+      'qr_issuer_credentials','qr_issuer_authorization_log','qr_issuer_pilot_quotas')`);
+  if(security.rows[0]?.enabled!==13)throw new Error('QR-V registry security migration required');
+  const direct=await db.query(`SELECT count(*)::int AS granted FROM pg_class c
+    JOIN pg_namespace n ON n.oid=c.relnamespace
+    CROSS JOIN pg_roles r WHERE n.nspname='public' AND c.relkind='r'
+      AND r.rolname IN ('anon','authenticated')
+      AND c.relname IN ('qr_objects','qr_certificates','qr_issuers','qr_hash_registry','qr_audit_log',
+        'qr_billing_events','qr_billing_checkouts','qr_billing_entitlements','qr_billing_operator_log','qr_billing_periods',
+        'qr_issuer_credentials','qr_issuer_authorization_log','qr_issuer_pilot_quotas')
+      AND (has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+        OR has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))`);
+  if(direct.rows[0]?.granted!==0)throw new Error('QR-V direct browser database grants must be removed');
 }
