@@ -1,3 +1,6 @@
+import {postgresConnectionConfig} from './src/postgres-tls.js';
+import {projectRecord,parsePrivacyLevel} from './src/record-privacy.js';
+import {assertRegistryReady} from './src/registry-schema.js';
 import express from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
@@ -18,12 +21,12 @@ const { Pool } = pkg;
 
 const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', 1);
+app.set('trust proxy', trustedProxy(process.env.QRV_TRUST_PROXY));
 app.use(helmet());
+app.use('/api/v1/billing/webhook',express.raw({type:'application/json',limit:'1mb'}));
 app.use(express.json({ limit: '1mb' }));
 app.use(morgan('combined'));
 
-const NODE_ENV = process.env.NODE_ENV || 'development';
 const PORT = Number(process.env.PORT || 3000);
 const VERSION = process.env.APP_VERSION || '2.1.0';
 const SERVICE = 'qrv-api';

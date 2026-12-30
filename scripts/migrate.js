@@ -1,3 +1,4 @@
+import { postgresConnectionConfig } from '../src/postgres-tls.js';
 import dotenv from 'dotenv';
 import pkg from 'pg';
 
