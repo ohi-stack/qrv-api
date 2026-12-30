@@ -1,3 +1,4 @@
+import {assertRegistryReady} from './src/registry-schema.js';
 import express from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
@@ -69,7 +70,7 @@ app.get('/openapi.json',(_req,res)=>res.set('Cache-Control','public, max-age=300
 app.get('/healthz',(_req,res)=>res.json({ok:true,status:'ok',service:SERVICE,version:VERSION,timestamp:now()}));
 app.get('/health',(_req,res)=>res.json({ok:true,status:'ok',service:SERVICE,version:VERSION,timestamp:now()}));
 app.get('/version',(_req,res)=>res.json({ok:true,service:SERVICE,version:VERSION,startedAt:STARTED_AT,architecture:'two-node-consolidated',dataBackend:DATA_BACKEND,ed25519:'not-enabled'}));
-async function readiness(_req,res){if(!pool)return res.status(503).json({ok:false,ready:false,service:SERVICE,dataBackend:DATA_BACKEND,database:'not_configured',timestamp:now()});try{await pool.query('SELECT 1 FROM qr_objects LIMIT 1');return res.json({ok:true,ready:true,service:SERVICE,dataBackend:DATA_BACKEND,database:'connected',timestamp:now()});}catch(e){return res.status(503).json({ok:false,ready:false,service:SERVICE,dataBackend:DATA_BACKEND,database:'error',timestamp:now()});}}
+async function readiness(_req,res){if(!pool)return res.status(503).json({ok:false,ready:false,service:SERVICE,dataBackend:DATA_BACKEND,database:'not_configured',timestamp:now()});try{await assertRegistryReady(pool);return res.json({ok:true,ready:true,service:SERVICE,dataBackend:DATA_BACKEND,database:'connected',timestamp:now()});}catch(e){return res.status(503).json({ok:false,ready:false,service:SERVICE,dataBackend:DATA_BACKEND,database:'error',timestamp:now()});}}
 app.get('/readyz',readiness);app.get('/ready',readiness);
 const BILLING_ENFORCED=process.env.QRV_ENTITLEMENTS_REQUIRED==='true';
 const SUBSCRIPTION_RENEWAL=process.env.QRV_SUBSCRIPTION_RENEWAL_ENABLED==='true';
@@ -200,7 +201,7 @@ app.get('/api/v1/billing/catalog',publicRateLimit,async(_req,res)=>{
   const catalog=await loadBillingCatalog();
   return res.status(catalog.ok?200:503).json(catalog);
 });
-app.get('/api/v1/status',async(_req,res)=>{if(!pool)return res.status(503).json({ok:false,status:'NOT_READY',service:SERVICE,dataBackend:DATA_BACKEND,timestamp:now()});try{await pool.query('SELECT 1');return res.json({ok:true,status:'OPERATIONAL',service:SERVICE,dataBackend:DATA_BACKEND,version:VERSION,timestamp:now()});}catch{return res.status(503).json({ok:false,status:'NOT_READY',service:SERVICE,dataBackend:DATA_BACKEND,timestamp:now()});}});
+app.get('/api/v1/status',async(_req,res)=>{if(!pool)return res.status(503).json({ok:false,status:'NOT_READY',service:SERVICE,dataBackend:DATA_BACKEND,timestamp:now()});try{await assertRegistryReady(pool);return res.json({ok:true,status:'OPERATIONAL',service:SERVICE,dataBackend:DATA_BACKEND,version:VERSION,timestamp:now()});}catch{return res.status(503).json({ok:false,status:'NOT_READY',service:SERVICE,dataBackend:DATA_BACKEND,timestamp:now()});}});
 
 app.get('/api/v1/verify/:qrvid',publicRateLimit,requireDatabase,async(req,res)=>{const qrvid=String(req.params.qrvid||'').trim().toUpperCase();if(!/^QRV-[A-Z0-9][A-Z0-9-]{2,127}$/.test(qrvid))return sendError(res,422,'INVALID_QRVID','QRVID format is invalid');try{const row=await findRecord(qrvid);if(!row)return res.status(404).json({ok:false,verified:false,state:'NOT_FOUND',status:'NOT_FOUND',qrvid,canonicalUrl:`${PLATFORM_ORIGIN}/verify/${encodeURIComponent(qrvid)}`,timestamp:now()});const record=publicRecord(row);await audit(pool,qrvid,'VERIFY',{state:record.state,requestId:requestId(req)});return res.json({ok:record.state==='VERIFIED',...record,verifiedAt:now()});}catch(e){console.error('Verify failed:',e.message);return sendError(res,500,'VERIFY_FAILED','Verification request failed');}});
 app.get('/api/v1/records/:qrvid',publicRateLimit,requireDatabase,async(req,res)=>{const qrvid=String(req.params.qrvid||'').trim().toUpperCase();try{const row=await findRecord(qrvid);if(!row)return res.status(404).json({ok:false,state:'NOT_FOUND',qrvid,timestamp:now()});return res.json({ok:true,record:publicRecord(row),timestamp:now()});}catch{return sendError(res,500,'LOOKUP_FAILED','Registry lookup failed');}});
