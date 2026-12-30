@@ -7,10 +7,8 @@ import cors from 'cors';
 import dotenv from 'dotenv';
 import pg from 'pg';
 import crypto from 'crypto';
-import {trustedProxies} from './src/trusted-proxies.js';
-import {integerSetting,createCounter} from './src/public-rate-limit.js';
-import {readFileSync} from 'node:fs';
-import {installTenantRegistry} from './src/tenant-registry.js';
+import {trustedProxy} from './src/trusted-proxy.js';
+import {positiveInt,createPublicRateLimit} from './src/public-rate-limit.js';
 import {loadBillingCatalog} from './src/billing-catalog.js';
 import {portalSettings,createCustomerPortal} from './src/customer-billing-portal.js';
 import {verifyStripeEvent,paidCheckout,currentPaymentStatus,consumeEntitlement} from './src/payment-entitlements.js';
@@ -21,21 +19,21 @@ const { Pool } = pg;
 
 const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', trustedProxies());
+app.set('trust proxy', trustedProxy(process.env.QRV_TRUST_PROXY));
 app.use(helmet());
 app.use('/api/v1/billing/webhook',express.raw({type:'application/json',limit:'1mb'}));
 app.use(express.json({ limit: '1mb' }));
 
 const PORT = Number(process.env.PORT || 3000);
-const VERSION = process.env.APP_VERSION || '2.1.0';
+const VERSION = process.env.APP_VERSION || '2.1.2-rc.1';
 const SERVICE = 'qrv-api';
 const DATABASE_URL = process.env.DATABASE_URL || '';
 const DATA_BACKEND = process.env.QRV_DATA_BACKEND || 'postgresql';
 const PLATFORM_ORIGIN = (process.env.QRV_PLATFORM_ORIGIN || 'https://qrv.network').replace(/\/$/, '');
 const WRITE_KEY = process.env.QRV_API_KEY || process.env.QRV_PLATFORM_API_KEY || process.env.REGISTRY_API_KEY || '';
-const PUBLIC_RATE_LIMIT = integerSetting(process.env,'PUBLIC_RATE_LIMIT',240,1,100000);
-const PUBLIC_RATE_WINDOW_MS = integerSetting(process.env,'PUBLIC_RATE_WINDOW_MS',60000,1000,3600000);
-const PUBLIC_RATE_MAX_KEYS = integerSetting(process.env,'PUBLIC_RATE_MAX_KEYS',20000,1,100000);
+const PUBLIC_RATE_LIMIT = positiveInt('PUBLIC_RATE_LIMIT',process.env.PUBLIC_RATE_LIMIT,240,1_000_000);
+const PUBLIC_RATE_WINDOW_MS = positiveInt('PUBLIC_RATE_WINDOW_MS',process.env.PUBLIC_RATE_WINDOW_MS,60000,86_400_000);
+const PUBLIC_RATE_MAX_KEYS = positiveInt('PUBLIC_RATE_MAX_KEYS',process.env.PUBLIC_RATE_MAX_KEYS,50000,1_000_000);
 const STARTED_AT = new Date().toISOString();
 const allowedOrigins = new Set((process.env.CORS_ORIGINS || process.env.CORS_ALLOWED_ORIGINS || PLATFORM_ORIGIN).split(',').map(v=>v.trim()).filter(Boolean));
 
@@ -55,13 +53,7 @@ const publicRecord=row=>projectRecord(row,{origin:PLATFORM_ORIGIN});
 const issuerRecord=row=>projectRecord(row,{origin:PLATFORM_ORIGIN,authorized:true});
 function requireDatabase(_req,res,next){if(!pool)return sendError(res,503,'DATABASE_NOT_CONFIGURED','DATABASE_URL is required for this operation');next();}
 function requireWriteAuth(req,res,next){if(!WRITE_KEY)return sendError(res,503,'WRITE_AUTH_NOT_CONFIGURED','QRV_API_KEY must be configured before protected operations are enabled');const auth=String(req.headers.authorization||'');const token=auth.startsWith('Bearer ')?auth.slice(7):String(req.headers['x-api-key']||'');const a=Buffer.from(WRITE_KEY),b=Buffer.from(token);if(a.length!==b.length||!crypto.timingSafeEqual(a,b))return sendError(res,401,'UNAUTHORIZED','Valid API authorization is required');next();}
-const publicCounter=createCounter({limit:PUBLIC_RATE_LIMIT,windowMs:PUBLIC_RATE_WINDOW_MS,maxKeys:PUBLIC_RATE_MAX_KEYS});
-function publicRateLimit(req,res,next){
-  const decision=publicCounter.check(req.ip);
-  if(decision.allowed)return next();
-  res.set('Retry-After',String(decision.retryAfter)).set('Cache-Control','no-store');
-  return sendError(res,decision.reason==='capacity'?503:429,decision.reason==='capacity'?'RATE_LIMIT_CAPACITY':'RATE_LIMITED','Request limit reached; retry later');
-}
+const publicRateLimit=createPublicRateLimit(PUBLIC_RATE_LIMIT,PUBLIC_RATE_WINDOW_MS,PUBLIC_RATE_MAX_KEYS,sendError);
 async function audit(client,qrvid,eventType,metadata={}){try{await client.query('INSERT INTO qr_audit_log (qrvid, event_type, metadata) VALUES ($1,$2,$3)',[qrvid,eventType,metadata]);}catch(e){console.error('Audit write failed:',e.message);}}
 async function findRecord(qrvid){const r=await pool.query(`SELECT o.*,c.recipient_name,c.certificate_title,c.issue_date::text AS issue_date,c.expiration_date::text AS expiration_date FROM qr_objects o LEFT JOIN qr_certificates c ON c.qrvid=o.qrvid WHERE o.qrvid=$1 LIMIT 1`,[qrvid]);return r.rows[0]||null;}
 
